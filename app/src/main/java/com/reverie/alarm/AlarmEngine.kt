@@ -32,13 +32,21 @@ data class AlarmSpec(
     val maxSnooze: Int = 2,
     val snoozeUsed: Int = 0,
     val shiftStartLocal: String? = null,
-    val fadeIn: Boolean = true
+    val fadeIn: Boolean = true,
+    /** 清醒確認：關掉後幾分鐘問「你醒了嗎？」（0＝不問，見 WakeCheck.kt） */
+    val wakeCheckMin: Int = 0,
+    /** 這是清醒確認的第幾輪再響（0＝原本的鬧鐘） */
+    val checkRound: Int = 0,
+    /** 關閉前要解的題目：0＝不用、1＝簡單、2＝進階 */
+    val challenge: Int = 0
 ) {
     fun triggerDateTime(): LocalDateTime = LocalDateTime.parse(triggerLocal)
     fun triggerMillis(): Long = triggerDateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     val remainingSnooze: Int get() = (maxSnooze - snoozeUsed).coerceAtLeast(0)
     val isSnoozeEntry: Boolean get() = key.startsWith(AlarmEngine.SNOOZE_PREFIX)
-    val baseKey: String get() = key.removePrefix(AlarmEngine.SNOOZE_PREFIX)
+    /** 沒有確認醒了、再響一次的鬧鐘 */
+    val isWakeCheck: Boolean get() = key.startsWith(WakeCheck.PREFIX)
+    val baseKey: String get() = key.removePrefix(AlarmEngine.SNOOZE_PREFIX).removePrefix(WakeCheck.PREFIX)
 }
 
 object AlarmEngine {
@@ -162,14 +170,14 @@ object AlarmEngine {
     /**
      * 讓系統排程和 App 裡的鬧鐘清單完全一致：
      * 清單裡沒有的（被刪掉、被關閉）就取消，有的就（重新）排程。
-     * 貪睡中的鬧鐘不受影響，除非它的原鬧鐘已被刪除或關閉。
+     * 貪睡中、等著清醒確認的鬧鐘不受影響，除非它的原鬧鐘已被刪除或關閉。
      */
     fun syncAll(context: Context, enabledSpecs: List<AlarmSpec>) {
         val wantedKeys = enabledSpecs.map { it.key }.toSet()
         val existing = synchronized(lock) { readRegistry(context).values.toList() }
         existing.forEach { old ->
             if (old.key.startsWith(TIMER_PREFIX)) return@forEach
-            val stillWanted = if (old.isSnoozeEntry) old.baseKey in wantedKeys else old.key in wantedKeys
+            val stillWanted = if (old.isSnoozeEntry || old.isWakeCheck) old.baseKey in wantedKeys else old.key in wantedKeys
             if (!stillWanted) cancel(context, old.key)
         }
         var ok = 0

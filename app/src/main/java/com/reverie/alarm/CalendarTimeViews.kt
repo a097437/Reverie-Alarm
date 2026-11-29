@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -47,9 +46,9 @@ import java.time.temporal.ChronoUnit
 private const val CENTER_PAGE = 10_000
 private val HM = DateTimeFormatter.ofPattern("HH:mm")
 
-/** 時間軸上的一塊班別（跨夜班會拆成兩塊） */
+/** 時間軸上的一塊班別（跨夜班會拆成兩塊）或 Google 行程，兩者擇一 */
 private data class TimeBlock(
-    val event: ShiftEvent,
+    val event: ShiftEvent?,
     val startMin: Int,
     val endMin: Int,
     /** 承接前一天的跨夜班 */
@@ -57,15 +56,19 @@ private data class TimeBlock(
     /** 會延續到隔天 */
     val continues: Boolean,
     var lane: Int = 0,
-    var lanes: Int = 1
+    var lanes: Int = 1,
+    val google: GCalItem? = null
 )
+
+/** 太短的 Google 行程也要看得到、按得到 */
+private const val MIN_GOOGLE_MINUTES = 25
 
 private fun minutesOf(t: java.time.LocalTime) = t.hour * 60 + t.minute
 
 /** 日期 → 那天的排班（保留原本順序）；資料變了才重建 */
 private fun eventsByDateOf(events: List<ShiftEvent>): Map<LocalDate, List<ShiftEvent>> = events.groupBy { it.date }
 
-private fun blocksFor(date: LocalDate, byDate: Map<LocalDate, List<ShiftEvent>>): List<TimeBlock> {
+private fun blocksFor(date: LocalDate, byDate: Map<LocalDate, List<ShiftEvent>>, google: Map<LocalDate, List<GCalItem>>): List<TimeBlock> {
     val out = mutableListOf<TimeBlock>()
     byDate[date].orEmpty().filter { it.type != ShiftType.OFF }.forEach { ev ->
         val s = minutesOf(ev.startTime); val e = minutesOf(ev.endTime)
@@ -76,7 +79,15 @@ private fun blocksFor(date: LocalDate, byDate: Map<LocalDate, List<ShiftEvent>>)
         val s = minutesOf(ev.startTime); val e = minutesOf(ev.endTime)
         if (e <= s && e > 0) out += TimeBlock(ev, 0, e, continued = true, continues = false)
     }
-    // 重疊的色塊並排（很少見，但資料可能這樣）
+    // Google 行程：今天的，加上前一天跨到今天的
+    (google[date.minusDays(1)].orEmpty() + google[date].orEmpty()).distinct().forEach { g ->
+        val (s, e) = gcalPiece(g, date) ?: return@forEach
+        out += TimeBlock(
+            null, s.coerceAtMost(24 * 60 - MIN_GOOGLE_MINUTES), e.coerceAtLeast((s + MIN_GOOGLE_MINUTES).coerceAtMost(24 * 60)),
+            continued = g.start.toLocalDate() < date, continues = g.end > date.plusDays(1).atStartOfDay(), google = g
+        )
+    }
+    // 重疊的色塊並排
     val sorted = out.sortedBy { it.startMin }
     val laneEnds = mutableListOf<Int>()
     sorted.forEach { b ->
@@ -111,9 +122,9 @@ fun TimeGridCalendar(
     theme: ThemePalette,
     onDateChange: (LocalDate) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
-    onEditDate: (LocalDate) -> Unit
+    onEditDate: (LocalDate) -> Unit,
+    google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
-    val scope = rememberCoroutineScope()
     // 「現在」對齊整分鐘更新；整個視圖只在「日期」變了才重組，紅色現在線由 NowLine 自己讀
     val nowState = rememberMinuteNowState()
     val today by remember { derivedStateOf { nowState.value.toLocalDate() } }
@@ -131,18 +142,16 @@ fun TimeGridCalendar(
     fun pageOf(d: LocalDate): Int =
         CENTER_PAGE + (if (weekMode) ChronoUnit.WEEKS.between(anchor, weekStartOf(d)) else ChronoUnit.DAYS.between(anchor, d)).toInt()
 
-    val pager = rememberPagerState(initialPage = pageOf(selectedDate)) { CENTER_PAGE * 2 }
-    // 滑到別頁 → 回報日期（週視圖保留原本是星期幾）
-    LaunchedEffect(pager.settledPage) {
-        val start = pageStart(pager.settledPage)
-        val d = if (weekMode) start.plusDays(((selectedDate.dayOfWeek.value - firstDow.value + 7) % 7).toLong()) else start
-        if (d != selectedDate) onDateChange(d)
+    // 手感和月曆換月、底部分頁同一套（SnapPager.kt）：放開決定換頁的那一刻就回報日期（週視圖保留原本是星期幾）；
+    // 頂部箭頭、「今」等改了日期 → 滑過去，太遠就直接跳。
+    // 週／日視圖的頁碼基準不同，要各用各的分頁器，否則互切時會停在錯的日期
+    val snap = key(weekMode, weekStartsOnMonday) {
+        rememberSnapPager(pageCount = CENTER_PAGE * 2, page = { pageOf(selectedDate) }, slideMs = 360, slideWithin = 2) { page ->
+            val start = pageStart(page)
+            onDateChange(if (weekMode) start.plusDays(((selectedDate.dayOfWeek.value - firstDow.value + 7) % 7).toLong()) else start)
+        }
     }
-    // 外部改了日期（頂部的「今」、月份箭頭）→ 跟著翻頁
-    LaunchedEffect(selectedDate) {
-        val target = pageOf(selectedDate)
-        if (target != pager.currentPage && !pager.isScrollInProgress) pager.scrollToPage(target)
-    }
+    val pager = snap.pager
 
     val hourH: Dp = if (weekMode) 52.dp else 64.dp
     val gutter = 44.dp
@@ -153,20 +162,21 @@ fun TimeGridCalendar(
         val now = nowState.value
         val days = if (weekMode) (0..6).map { pageStart(pageOf(selectedDate)).plusDays(it.toLong()) } else listOf(selectedDate)
         val startHour = if (now.toLocalDate() in days) now.hour - 1
-        else days.flatMap { blocksFor(it, eventsByDate) }.minOfOrNull { it.startMin / 60 }?.minus(1) ?: 6
+        else days.flatMap { blocksFor(it, eventsByDate, google) }.minOfOrNull { it.startMin / 60 }?.minus(1) ?: 6
         mutableIntStateOf(with(density) { (hourH * startHour.coerceIn(0, 20)).roundToPx() })
     }
 
     Column(Modifier.fillMaxSize()) {
         // ---------------- 導覽列：‹ 日期範圍 › 今天 ----------------
-        val shownStart = pageStart(pager.currentPage)
+        val shownStart = if (weekMode) weekStartOf(selectedDate) else selectedDate
+        fun step(n: Long) = onDateChange(if (weekMode) selectedDate.plusWeeks(n) else selectedDate.plusDays(n))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             Icon(
                 Tabler.ChevronLeft, contentDescription = tr("上一頁"), tint = theme.textMain,
-                modifier = Modifier.size(36.dp).clip(CircleShape).clickable { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }.padding(8.dp)
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable { step(-1) }.padding(8.dp)
             )
             Text(
                 if (weekMode) rangeLabel(shownStart, shownStart.plusDays(6)) else dayLabel(shownStart),
@@ -175,17 +185,20 @@ fun TimeGridCalendar(
             )
             Icon(
                 Tabler.ChevronRight, contentDescription = tr("下一頁"), tint = theme.textMain,
-                modifier = Modifier.size(36.dp).clip(CircleShape).clickable { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }.padding(8.dp)
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable { step(1) }.padding(8.dp)
             )
             Spacer(Modifier.width(4.dp))
             Text(
                 tr("今天"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = theme.accentText,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
-                    .clickable { scope.launch { pager.animateScrollToPage(pageOf(today)) } }.padding(horizontal = 10.dp, vertical = 5.dp)
+                    .clickable { onDateChange(today) }.padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
 
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+        HorizontalPager(
+            state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1,
+            flingBehavior = snap.fling, key = { it }
+        ) { page ->
             val days = remember(page, anchor) {
                 val start = pageStart(page)
                 if (weekMode) (0..6).map { start.plusDays(it.toLong()) } else listOf(start)
@@ -206,7 +219,7 @@ fun TimeGridCalendar(
             }
             Column(Modifier.fillMaxSize()) {
                 DayHeaders(days, weekMode, today, selectedDate, eventsByDate, holidayPolicy, gutter, theme, onOpenDay)
-                AllDayRow(days, eventsByDate, holidayPolicy, gutter, theme, onEditDate)
+                AllDayRow(days, eventsByDate, google, holidayPolicy, gutter, theme, onEditDate)
                 HorizontalDivider(color = theme.borderColor)
                 Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
                     Row(Modifier.fillMaxWidth().height(hourH * 24)) {
@@ -216,7 +229,7 @@ fun TimeGridCalendar(
                             Row(Modifier.fillMaxSize()) {
                                 days.forEach { d ->
                                     DayColumn(
-                                        date = d, compact = weekMode, eventsByDate = eventsByDate,
+                                        date = d, compact = weekMode, eventsByDate = eventsByDate, google = google,
                                         alarms = alarmsByDate[d].orEmpty(),
                                         now = nowState, hourH = hourH, theme = theme,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -294,15 +307,17 @@ private fun DayHeaders(
 }
 
 @Composable
-private fun AllDayRow(days: List<LocalDate>, eventsByDate: Map<LocalDate, List<ShiftEvent>>, holidayPolicy: HolidayPolicy, gutter: Dp, theme: ThemePalette, onEditDate: (LocalDate) -> Unit) {
+private fun AllDayRow(days: List<LocalDate>, eventsByDate: Map<LocalDate, List<ShiftEvent>>, google: Map<LocalDate, List<GCalItem>>, holidayPolicy: HolidayPolicy, gutter: Dp, theme: ThemePalette, onEditDate: (LocalDate) -> Unit) {
     val offs = days.map { d -> eventsByDate[d]?.firstOrNull { it.type == ShiftType.OFF } }
     // 沒有排休假的國定假日：全天列顯示假日名稱（紅色，只是標示）
     val holidays = days.mapIndexed { i, d -> if (offs[i] == null) holidayPolicy.holidayOn(d) else null }
-    if (offs.all { it == null } && holidays.all { it == null }) return
+    val context = LocalContext.current
+    val googles = days.map { d -> google[d].orEmpty().filter { it.spansDays }.take(3) }
+    if (offs.all { it == null } && holidays.all { it == null } && googles.all { it.isEmpty() }) return
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tr("全天"), fontSize = 10.sp, color = theme.textMuted, modifier = Modifier.width(gutter).padding(start = 6.dp))
         days.forEachIndexed { i, d ->
-            Box(Modifier.weight(1f).padding(horizontal = 1.dp)) {
+            Column(Modifier.weight(1f).padding(horizontal = 1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val ev = offs[i]
                 val h = holidays[i]
                 if (ev != null || h != null) {
@@ -312,6 +327,13 @@ private fun AllDayRow(days: List<LocalDate>, eventsByDate: Map<LocalDate, List<S
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
                             .background(if (ev != null) ShiftType.OFF.accentDot.copy(alpha = 0.9f) else ROSE.darkenForWhiteText().copy(alpha = 0.9f))
                             .clickable { onEditDate(d) }.padding(horizontal = 4.dp, vertical = 3.dp)
+                    )
+                }
+                googles[i].forEach { g ->
+                    Text(
+                        gcalTitle(g), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(g.color).copy(alpha = 1f).darkenForWhiteText())
+                            .clickable { GoogleCalendarRead.open(context, g) }.padding(horizontal = 4.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -345,17 +367,21 @@ private fun GridLines(columns: Int, hourH: Dp, theme: ThemePalette) {
 @Composable
 private fun DayColumn(
     date: LocalDate, compact: Boolean, eventsByDate: Map<LocalDate, List<ShiftEvent>>, alarms: List<ShiftAlarm>,
-    now: State<LocalDateTime>, hourH: Dp, theme: ThemePalette, modifier: Modifier, onEditDate: (LocalDate) -> Unit
+    now: State<LocalDateTime>, hourH: Dp, theme: ThemePalette, modifier: Modifier, onEditDate: (LocalDate) -> Unit,
+    google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
+    val context = LocalContext.current
     // 查表換新（資料改了）才重算；以前用整份清單當 key，清單內容改了色塊也不會更新
-    val blocks = remember(date, eventsByDate) { blocksFor(date, eventsByDate) }
+    val blocks = remember(date, eventsByDate, google) { blocksFor(date, eventsByDate, google) }
     val minH = hourH / 60
     BoxWithConstraints(modifier.clickable { onEditDate(date) }) {
         val colW = maxWidth
         // ---- 班別色塊 ----
         blocks.forEach { b ->
             val w = colW / b.lanes
-            val color = b.event.type.accentDot
+            val ev = b.event
+            val g = b.google
+            val color = ev?.type?.accentDot ?: Color(g!!.color).copy(alpha = 1f).darkenForWhiteText()
             Column(
                 modifier = Modifier
                     .offset(x = w * b.lane, y = minH * b.startMin)
@@ -363,21 +389,24 @@ private fun DayColumn(
                     .padding(horizontal = 1.5.dp, vertical = 1.dp)
                     .clip(RoundedCornerShape(if (compact) 6.dp else 8.dp))
                     .background(color.copy(alpha = if (b.continued) 0.55f else 0.88f))
-                    .clickable { onEditDate(b.event.date) }
+                    .clickable { if (ev != null) onEditDate(ev.date) else GoogleCalendarRead.open(context, g!!) }
                     .padding(horizontal = if (compact) 3.dp else 8.dp, vertical = 3.dp)
             ) {
                 Text(
-                    (if (b.continued) "↳ " else "") + tr(b.event.title), fontSize = if (compact) 11.sp else 13.sp,
+                    (if (b.continued) "↳ " else "") + (if (ev != null) tr(ev.title) else gcalTitle(g!!)), fontSize = if (compact) 11.sp else 13.sp,
                     fontWeight = FontWeight.Black, color = Color.White, maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 13.sp
                 )
+                val from = ev?.startTime ?: g!!.start.toLocalTime()
+                val to = ev?.endTime ?: g!!.end.toLocalTime()
                 val timeText = when {
-                    b.continued -> tr("～{0}", b.event.endTime.format(HM))
-                    b.continues -> if (compact) b.event.startTime.format(HM) else tr("{0}–隔日 {1}", b.event.startTime.format(HM), b.event.endTime.format(HM))
-                    else -> if (compact) b.event.startTime.format(HM) else "${b.event.startTime.format(HM)}–${b.event.endTime.format(HM)}"
+                    b.continued -> tr("～{0}", to.format(HM))
+                    compact -> from.format(HM)
+                    b.continues -> tr("{0}–隔日 {1}", from.format(HM), to.format(HM))
+                    else -> "${from.format(HM)}–${to.format(HM)}"
                 }
                 Text(timeText, fontSize = if (compact) 9.sp else 11.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
-                if (!compact && !b.continued && b.event.note.isNotBlank()) {
-                    Text(b.event.note.lines().first(), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!compact && !b.continued && ev != null && ev.note.isNotBlank()) {
+                    Text(ev.note.lines().first(), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

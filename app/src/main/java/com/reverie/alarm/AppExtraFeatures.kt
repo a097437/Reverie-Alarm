@@ -89,7 +89,8 @@ fun ExtraCalendarViews(
     weekStartsOnMonday: Boolean = false,
     onDateChange: (LocalDate) -> Unit = {},
     onOpenDay: (LocalDate) -> Unit = {},
-    onEditDate: (LocalDate) -> Unit = {}
+    onEditDate: (LocalDate) -> Unit = {},
+    google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
@@ -105,7 +106,8 @@ fun ExtraCalendarViews(
             theme = theme,
             onDateChange = onDateChange,
             onOpenDay = onOpenDay,
-            onEditDate = onEditDate
+            onEditDate = onEditDate,
+            google = google
         )
 
         CalendarViewMode.YEAR -> {

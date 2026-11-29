@@ -154,7 +154,11 @@ object ImportGuard {
             defaultLeaveRingtoneName = text(p0.defaultLeaveRingtoneName, MAX_AUDIO_NAME),
             defaultWakeOffset = p0.defaultWakeOffset.coerceIn(0, 720),
             defaultLeaveOffset = p0.defaultLeaveOffset.coerceIn(0, 720),
-            maxSnoozeCount = p0.maxSnoozeCount.coerceIn(0, 10)
+            maxSnoozeCount = p0.maxSnoozeCount.coerceIn(0, 10),
+            wakeCheckMinutes = p0.wakeCheckMinutes.takeIf { it in WakeCheck.MINUTES } ?: 0,
+            wakeChallenge = p0.wakeChallenge.coerceIn(0, 2),
+            autoBackup = p0.autoBackup.takeIf { it in setOf("off", "daily", "weekly") } ?: "daily",
+            briefingMode = p0.briefingMode.takeIf { it in setOf("off", "wake", "all") } ?: "wake"
         )
         val partner = mergeOntoDefaults(gson, PartnerSyncState(), root.get("partnerSync"), PartnerSyncState::class.java)
             .let { it.copy(partnerName = text(it.partnerName, 60), myShareCode = text(it.myShareCode, 20), subscribedPartnerCode = text(it.subscribedPartnerCode, 20), googleAccountEmail = null, subscriptions = null) }

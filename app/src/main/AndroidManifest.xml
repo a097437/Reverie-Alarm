@@ -8,6 +8,10 @@
     <!-- 天氣：只在使用者按「使用目前位置」時詢問，只用大概位置 -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- 同步到 Google 日曆：登入後在「共享帳號」按「允許存取日曆」才會詢問 -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
     <!-- 通知與全螢幕響鈴 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -27,6 +31,13 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App 內更新：下載好新版安裝檔後交給系統安裝程式（每次都會由使用者在系統畫面確認） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 今日氣溫日報：用手機內建的語音引擎念出來 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".ReverieApp"
@@ -53,6 +64,11 @@
         <!-- 休假防呆：前一晚自動檢查、通知上的按鈕 -->
         <receiver
             android:name=".GuardReceiver"
+            android:exported="false" />
+
+        <!-- 清醒確認：「你醒了嗎？」通知 -->
+        <receiver
+            android:name=".WakeCheckReceiver"
             android:exported="false" />
 
         <!-- 開機／更新／改時間後重新排程 -->
@@ -141,6 +157,7 @@
         <!-- 全螢幕響鈴畫面 -->
         <activity
             android:name=".AlarmRingingActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"

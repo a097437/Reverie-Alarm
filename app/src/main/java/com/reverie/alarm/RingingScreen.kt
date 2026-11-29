@@ -1,7 +1,7 @@
 package com.reverie.alarm
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -12,14 +12,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -27,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,8 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -53,7 +62,7 @@ import java.time.format.DateTimeFormatter
 // 全螢幕響鈴畫面（參考系統鬧鐘的鎖屏樣式）
 //   - 上方：日期與大時鐘、鬧鐘名稱、距離上班還有多久、出門的帶傘提醒
 //   - 中間：「5分鐘後提醒」貪睡按鈕（不能貪睡時顯示提醒文字）
-//   - 任意處往上滑關閉：畫面跟著手指走，放開時超過 1/4 螢幕或甩得夠快就飛出去並關閉，否則彈回來
+//   - 任意處往上滑關閉：整個畫面跟著手指走，放開時超過 15% 螢幕或往上甩得夠快就飛出去並關閉，否則彈回來
 // 畫面本身不播聲音，聲音由 AlarmRingService 負責
 // ============================================================================
 
@@ -93,22 +102,24 @@ fun RingingScreen(
     val canSnooze = AlarmRingService.canSnooze(spec)
 
     val scope = rememberCoroutineScope()
-    val offsetY = remember { Animatable(0f) }
+    // 位移直接寫進 state，不要用「每次移動另開協程 snapTo」：放手時還在排隊的 snapTo 會取消飛出動畫，
+    // 關閉就永遠不會執行、畫面卡住滑不掉
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     var done by remember { mutableStateOf(false) }
+    // 往上滑之後要先答對題目（設定可關閉）
+    var solving by remember { mutableStateOf(false) }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF8A4560), Color(0xFF5A3550), Color(0xFF231C30))))
-    ) {
-        val heightPx = with(LocalDensity.current) { maxHeight.toPx() }
-        val progress = (-offsetY.value / heightPx).coerceIn(0f, 1f)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        val density = LocalDensity.current
+        val heightPx = with(density) { maxHeight.toPx() }
+        val flingPx = with(density) { 500.dp.toPx() }
+        val minFlingDrag = with(density) { 24.dp.toPx() }
         val dragState = rememberDraggableState { delta ->
             if (!done) {
                 // 只能往上滑；往下拉有阻力、最多一點點
-                val step = if (delta > 0 && offsetY.value >= 0f) delta * 0.25f else delta
-                val next = (offsetY.value + step).coerceIn(-heightPx, heightPx * 0.08f)
-                scope.launch { offsetY.snapTo(next) }
+                val step = if (delta > 0 && offsetY >= 0f) delta * 0.25f else delta
+                offsetY = (offsetY + step).coerceIn(-heightPx, heightPx * 0.08f)
             }
         }
         Column(
@@ -117,22 +128,42 @@ fun RingingScreen(
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,
+                    enabled = !done,
+                    onDragStarted = { settleJob?.cancel() },
                     onDragStopped = { velocity ->
                         if (!done) {
-                            if (-offsetY.value > heightPx * 0.25f || velocity < -2500f) {
+                            val dragged = -offsetY
+                            val flungUp = velocity < -flingPx && dragged > minFlingDrag
+                            val flungBack = velocity > flingPx // 往回甩＝反悔，不關
+                            val close = flungUp || (dragged > heightPx * 0.15f && !flungBack)
+                            if (close && spec.challenge > 0) {
+                                solving = true
+                                settleJob = scope.launch { animate(offsetY, 0f, animationSpec = tween(220)) { v, _ -> offsetY = v } }
+                            } else if (close) {
                                 done = true
-                                offsetY.animateTo(-heightPx, tween(260))
-                                onDismiss()
+                                // 在畫面自己的 scope 跑（不跟著手勢被取消）；動畫沒跑完也一定會關閉
+                                scope.launch {
+                                    withTimeoutOrNull(600) {
+                                        animate(offsetY, -heightPx, animationSpec = tween(220)) { v, _ -> offsetY = v }
+                                    }
+                                    onDismiss()
+                                }
                             } else {
-                                offsetY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 380f))
+                                settleJob = scope.launch {
+                                    animate(offsetY, 0f, velocity, spring(dampingRatio = 0.65f, stiffness = 380f)) { v, _ -> offsetY = v }
+                                }
                             }
                         }
                     }
                 )
                 .graphicsLayer {
-                    translationY = offsetY.value
-                    alpha = 1f - progress * 0.9f
+                    // 繪製階段才讀位移：拖曳時不重組
+                    translationY = offsetY
+                    alpha = 1f - (-offsetY / heightPx).coerceIn(0f, 1f) * 0.6f
                 }
+                .background(Brush.verticalGradient(listOf(Color(0xFF8A4560), Color(0xFF5A3550), Color(0xFF231C30))))
+                // 「往上滑」的提示避開系統的底部手勢區，從那裡起滑才不會變成回桌面
+                .navigationBarsPadding()
                 .padding(horizontal = 28.dp, vertical = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -147,6 +178,10 @@ fun RingingScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(trLabel(spec.label), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            if (spec.isWakeCheck) {
+                Spacer(Modifier.height(4.dp))
+                Text(tr("沒有收到「我醒了」，再叫你一次"), color = Color(0xFFFDE68A), fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
             if (subText != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(subText, color = Color(0xFFFDE68A), fontSize = 13.sp, textAlign = TextAlign.Center)
@@ -202,10 +237,92 @@ fun RingingScreen(
             )
             Icon(
                 Tabler.ChevronUp, contentDescription = null, tint = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.size(30.dp).graphicsLayer { translationY = dy * density }
+                modifier = Modifier.size(30.dp).graphicsLayer { translationY = dy * this.density }
             )
-            Text(tr("往上滑關閉鬧鐘"), color = Color.White.copy(alpha = 0.88f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(if (spec.challenge > 0) tr("往上滑，答題後關閉") else tr("往上滑關閉鬧鐘"), color = Color.White.copy(alpha = 0.88f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
         }
+        if (solving) {
+            ChallengePanel(level = spec.challenge, onBack = { solving = false }) {
+                if (!done) {
+                    done = true
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+/** 解題關鬧鐘：答對才關，答錯換一題。鈴聲會一直響到答對（或 10 分鐘自動停止） */
+@Composable
+private fun ChallengePanel(level: Int, onBack: () -> Unit, onSolved: () -> Unit) {
+    var problem by remember { mutableStateOf(wakeProblem(level)) }
+    var input by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF5A3550), Color(0xFF231C30))))
+            // 擋住底下的滑動與按鈕
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 28.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.weight(1f))
+        Text(tr("算出答案才能關閉鬧鐘"), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        Text(problem.text, color = Color.White, fontSize = 46.sp, lineHeight = 54.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        Text(input.ifEmpty { "？" }, color = Color(0xFFFDE68A), fontSize = 44.sp, lineHeight = 52.sp, fontWeight = FontWeight.Black)
+        Text(
+            if (wrong) tr("不對，換一題") else " ",
+            color = Color(0xFFFDA4AF), fontSize = 14.sp, fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.weight(1f))
+        listOf("123", "456", "789", "←0✓").forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { k ->
+                    val ok = k == '✓'
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (ok) Color(0xFF059669) else Color.White.copy(alpha = 0.16f))
+                            .clickable {
+                                when (k) {
+                                    '←' -> input = input.dropLast(1)
+                                    '✓' -> if (input.isNotEmpty()) {
+                                        if (input.toIntOrNull() == problem.answer) onSolved()
+                                        else {
+                                            wrong = true
+                                            input = ""
+                                            problem = wakeProblem(level)
+                                        }
+                                    }
+                                    else -> if (input.length < 4) {
+                                        wrong = false
+                                        input += k
+                                    }
+                                }
+                            }
+                    ) {
+                        when (k) {
+                            '←' -> Icon(Tabler.ArrowLeft, contentDescription = tr("刪除一位"), tint = Color.White, modifier = Modifier.size(26.dp))
+                            '✓' -> Icon(Tabler.Check, contentDescription = tr("確定"), tint = Color.White, modifier = Modifier.size(28.dp))
+                            else -> Text(k.toString(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            tr("返回"), color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onBack() }.padding(horizontal = 18.dp, vertical = 8.dp)
+        )
     }
 }

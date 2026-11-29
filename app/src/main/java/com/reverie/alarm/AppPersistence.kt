@@ -105,11 +105,16 @@ object AppPersistence {
      */
     @Volatile private var ready = false
 
+    /** 最新的完整資料（還沒讀進存檔之前是 null）；自動備份用 */
+    @Volatile var latest: PersistSnapshot? = null
+        private set
+
     // ------------------------------------------------------------------ 存檔
 
     /** 畫面上的資料改了（主執行緒呼叫） */
     fun persist(context: Context, snapshot: PersistSnapshot) {
         if (!ready) return
+        latest = snapshot
         pending.set(Pending(context.applicationContext, snapshot))
         timer?.cancel()
         timer = scope.launch {

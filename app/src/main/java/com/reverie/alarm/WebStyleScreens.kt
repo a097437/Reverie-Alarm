@@ -471,7 +471,10 @@ fun WebTopBar(
     onToggleBatch: () -> Unit,
     onSearch: () -> Unit,
     onAddShift: () -> Unit,
-    onAddAlarm: () -> Unit
+    onAddAlarm: () -> Unit,
+    /** 複製上個月的班表、分享班表圖片（看別人的班表時是 null，不顯示） */
+    onCopyMonth: (() -> Unit)? = null,
+    onShareImage: (() -> Unit)? = null
 ) {
     var showMonthPicker by remember { mutableStateOf(false) }
     MotionHost(showMonthPicker) {
@@ -545,6 +548,9 @@ fun WebTopBar(
                     HorizontalDivider(color = theme.borderColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                     MenuEntry(Tabler.Plus, theme.accent, tr("新增排班／日程"), tr("套用班別模板、備註與附件"), theme, solid = true) { onToggleMoreMenu(false); onAddShift() }
                     MenuEntry(Tabler.Alarm, theme.accent, tr("新增日期鬧鐘"), tr("指定日曆日期精準強效提醒"), theme) { onToggleMoreMenu(false); onAddAlarm() }
+                    if (onCopyMonth != null || onShareImage != null) HorizontalDivider(color = theme.borderColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    onCopyMonth?.let { MenuEntry(Tabler.Copy, AMBER, tr("複製上個月的班表"), tr("先預覽再套用，可以復原"), theme) { onToggleMoreMenu(false); it() } }
+                    onShareImage?.let { MenuEntry(Tabler.Photo, EMERALD, tr("分享班表圖片"), tr("整月存成一張圖傳給家人"), theme) { onToggleMoreMenu(false); it() } }
                 }
             }
         }
@@ -1634,6 +1640,9 @@ fun WebSharingScreen(
                 }
             }
         }
+
+        // ---------------- 同步到 Google 日曆（登入才有） ----------------
+        if (user != null) item(key = "gcal") { GoogleCalendarCard(events, user, theme) }
 
         // ---------------- 我的公開班表共享 ----------------
         item {

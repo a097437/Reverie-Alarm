@@ -4,4 +4,6 @@
     <cache-path name="camera" path="camera/" />
     <!-- App 內更新：下載好的新版安裝檔交給系統安裝程式 -->
     <cache-path name="updates" path="updates/" />
+    <!-- 分享班表圖片：只把那一張圖交給選到的 App -->
+    <cache-path name="share" path="share/" />
 </paths>

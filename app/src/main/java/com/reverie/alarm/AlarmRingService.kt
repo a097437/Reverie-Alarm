@@ -107,6 +107,9 @@ class AlarmRingService : Service() {
             ACTION_DISMISS -> {
                 AppLog.i("Ring", "使用者關閉鬧鐘：${currentSpec?.label ?: "（已經沒在響）"}")
                 val wasTimer = currentSpec?.key == CountdownTimerState.ALARM_KEY
+                currentSpec?.let { s ->
+                    runCatching { WakeCheck.onDismissed(applicationContext, s) }.onFailure { AppLog.w("Wake", "排清醒確認失敗", it) }
+                }
                 finishRinging(showToast = true)
                 // 關掉計時器的鈴聲 = 這次計時結束：App 裡回到設定畫面（像系統時鐘）
                 if (wasTimer) runCatching {
@@ -126,6 +129,7 @@ class AlarmRingService : Service() {
         stopSoundAndVibration()
         currentSpec = spec
         ringingKey = spec.key
+        WakeCheck.onRinging(applicationContext, spec)
 
         AlarmEngine.ensureChannel(this)
         val notification = buildNotification(spec)
@@ -188,7 +192,12 @@ class AlarmRingService : Service() {
             )
             builder.addAction(0, tr("貪睡 {0} 分鐘", spec.snoozeMinutes), snoozePi)
         }
-        builder.addAction(0, if (spec.stage == "TIMER") tr("停止") else tr("關閉鬧鐘"), dismissPi)
+        when {
+            spec.stage == "TIMER" -> builder.addAction(0, tr("停止"), dismissPi)
+            // 要解題才能關：通知上不能直接關，打開響鈴畫面去解
+            spec.challenge > 0 -> builder.addAction(0, tr("解題關閉"), fullScreenPi)
+            else -> builder.addAction(0, tr("關閉鬧鐘"), dismissPi)
+        }
         return builder.build()
     }
 

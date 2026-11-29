@@ -254,7 +254,7 @@ object WeatherRepo {
         "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day" +
         "&hourly=temperature_2m,precipitation_probability,weather_code,is_day" +
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max" +
-        "&timezone=Asia%2FTaipei&forecast_days=8"
+        "&timezone=Asia%2FTaipei&forecast_days=8&past_days=1" // 多抓昨天：日報要和昨天比
 
     private fun httpGet(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection

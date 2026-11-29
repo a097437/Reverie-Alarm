@@ -112,6 +112,10 @@ object EveningGuard {
 
     private class Snapshot(val events: List<ShiftEvent>, val alarms: List<ShiftAlarm>, val prefs: AppPreferences)
 
+    /** 目前的設定：App 開著就拿畫面上的（最新），否則讀存檔 */
+    suspend fun currentPrefs(context: Context): AppPreferences =
+        withContext(Dispatchers.Main) { GuardBridge.host?.prefs() } ?: readPrefs(context)
+
     private suspend fun readPrefs(context: Context): AppPreferences {
         val raw = context.dataStore.data.first()[KEY_PREFS] ?: return AppPreferences()
         return runCatching { gson.fromJson(raw, AppPreferences::class.java) }.getOrNull() ?: AppPreferences()

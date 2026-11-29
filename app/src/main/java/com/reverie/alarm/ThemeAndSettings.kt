@@ -490,6 +490,9 @@ fun SettingsSheet(
     onUpdate: (AppPreferences) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    /** 自動備份：目前的資料、還原選到的備份檔 */
+    snapshot: () -> PersistSnapshot,
+    onRestoreBackup: (android.net.Uri) -> Unit,
     /** 前一晚提醒：現在檢查一次，回傳有沒有發出通知 */
     onTestEveningGuard: suspend () -> Boolean = { false },
     onDismiss: () -> Unit
@@ -500,6 +503,7 @@ fun SettingsSheet(
     var eveningChecking by remember { mutableStateOf(false) }
 
     BottomPanel(palette = palette, onDismiss = onDismiss) {
+        TopToastHost(palette) // 設定頁蓋住主畫面的提示，這裡也要顯示（備份完成、還原後的「復原」）
         PanelHeader(tr("⚙️ 系統與質感主題設定"), tr("莫蘭迪低眩光色盤、日曆習慣、防賴床與資料備份"), tr("完成"), palette, onDismiss)
         Column(
             modifier = Modifier
@@ -656,6 +660,24 @@ fun SettingsSheet(
             }
 
             // ---- 響鈴規則（提前幾分鐘改在各班別模板設定） ----
+            SectionCard(tr("☁️ 今日氣溫日報"), palette) {
+                Text(tr("往上滑關掉鬧鐘後，顯示並播報今天的氣溫、降雨與穿衣提醒"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
+                SegmentedPicker(
+                    listOf("off" to tr("不播報"), "wake" to tr("起床鬧鐘"), "all" to tr("所有鬧鐘")),
+                    prefs.briefingMode, palette
+                ) { onUpdate(prefs.copy(briefingMode = it)) }
+                if (prefs.briefingMode != "off") {
+                    ToggleRow(tr("語音播報"), tr("用手機內建的語音念出來，音量跟著鬧鐘音量"), prefs.briefingVoice, palette) {
+                        onUpdate(prefs.copy(briefingVoice = it))
+                    }
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    WebButton(tr("預覽日報"), palette, filled = false, icon = Tabler.Volume, fontSize = 12.sp, vertical = 8.dp) {
+                        WeatherRepo.load(ctx.applicationContext)
+                        if (WeatherRepo.place == null) AppToast.show(tr("請先到「工具 › 天氣」選擇地區")) else AlarmRingingActivity.preview(ctx, prefs.briefingVoice)
+                    }
+                }
+            }
+
             SectionCard(tr("🔔 響鈴與防賴床"), palette) {
                 Text(tr("貪睡次數上限（用完後就不能再按貪睡）"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
                 SegmentedPicker(
@@ -665,6 +687,22 @@ fun SettingsSheet(
                 ToggleRow(tr("第二段「出門倒數」禁止貪睡"), tr("確保準時踏出家門，不因貪睡遲到"), prefs.noSnoozeOnLeave, palette) {
                     onUpdate(prefs.copy(noSnoozeOnLeave = it))
                 }
+                Text(tr("清醒確認（關掉起床鬧鐘後，過幾分鐘問你醒了沒）"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
+                SegmentedPicker(
+                    WakeCheck.MINUTES.map { it.toString() to if (it == 0) tr("不確認") else tr("{0} 分鐘", it) },
+                    prefs.wakeCheckMinutes.toString(), palette
+                ) { onUpdate(prefs.copy(wakeCheckMinutes = it.toInt())) }
+                if (prefs.wakeCheckMinutes > 0) {
+                    Text(
+                        tr("時間到會跳通知，2 分鐘內沒按「我醒了」就再響一次，最多 {0} 次。關掉出門倒數鬧鐘也算醒了。", WakeCheck.MAX_ROUNDS),
+                        fontSize = 10.sp, color = palette.textMuted
+                    )
+                }
+                Text(tr("關閉起床鬧鐘的方式"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
+                SegmentedPicker(
+                    listOf("0" to tr("往上滑"), "1" to tr("再答簡單題"), "2" to tr("再答進階題")),
+                    prefs.wakeChallenge.toString(), palette
+                ) { onUpdate(prefs.copy(wakeChallenge = it.toInt())) }
                 ToggleRow(tr("漸進式音量增強（由小到大喚醒）"), tr("響鈴前 12 秒平滑提升音量，避免驚嚇"), prefs.fadeInVolume, palette) {
                     onUpdate(prefs.copy(fadeInVolume = it))
                 }
@@ -704,11 +742,10 @@ fun SettingsSheet(
             }
 
             // ---- 備份 ----
-            SectionCard(tr("🗄️ 本地資料備份與還原"), palette) {
-                Text(
-                    tr("您的排班、鬧鐘、模板與主題設定已自動儲存於本機。您亦可匯出 JSON 備份檔保存或轉移至其他裝置。"),
-                    fontSize = 11.sp, color = palette.textMuted
-                )
+            SectionCard(tr("🗄️ 資料備份與還原"), palette) {
+                AutoBackupSection(prefs, palette, onUpdate, snapshot, onRestoreBackup)
+                androidx.compose.material3.HorizontalDivider(color = palette.borderColor)
+                Text(tr("手動匯出或還原（換手機、給別人）"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
@@ -796,6 +833,19 @@ private fun SwatchGrid(
 data class ChangelogEntry(val version: String, val date: String, val highlights: List<String>)
 
 val APP_CHANGELOG get() = listOf(
+    ChangelogEntry(
+        "v2.8.0", "2026.11.30", listOf(
+            tr("清醒確認：關掉起床鬧鐘後會問「你醒了嗎？」，沒回應就再響；也可以設定答對算術題才能關"),
+            tr("自動備份：每天或每週自動存到手機「下載」資料夾，也能另外存一份到 Google 雲端硬碟；還原後可以復原"),
+            tr("複製上個月的班表：對齊星期或日期，先預覽再套用；整月班表可以存成圖片分享"),
+            tr("Google 日曆：在班表看到自己的 Google 行程，也能一鍵把班表寫到 Google 日曆"),
+            tr("今日氣溫日報：關掉鬧鐘後顯示並念出今天的氣溫、降雨與穿衣提醒"),
+            tr("左右滑動全面翻新：月曆、分頁、週視圖、日視圖都跟著手指走，可以中途拖回"),
+            tr("修正響鈴畫面往上滑有時關不掉")
+        )
+    ),
+    ChangelogEntry("v2.7.1", "2026.11.25", listOf(tr("App 內更新：直接下載新版、驗證簽章後交給系統安裝"))),
+    ChangelogEntry("v2.7.0", "2026.11.25", listOf(tr("天氣特報顯示完整內容，月曆上方也看得到；點年月可以直接選月份；全新的搜尋"))),
     ChangelogEntry(
         "v2.6.5", "2026.11.24", listOf(
             tr("App 開著時螢幕一直維持 120Hz，不再自動降頻"),

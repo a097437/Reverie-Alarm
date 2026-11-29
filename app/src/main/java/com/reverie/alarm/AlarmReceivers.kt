@@ -62,6 +62,7 @@ class AlarmRestoreReceiver : BroadcastReceiver() {
             "com.htc.intent.action.QUICKBOOT_POWERON" -> {
                 AppLog.i("Alarm", "系統事件：${intent.action}，重新排程")
                 AlarmEngine.rescheduleAll(context)
+                runCatching { I18n.ensure(context.applicationContext); WakeCheck.restore(context.applicationContext) }
                 runCatching { ToolNotifications.restore(context) }
                 // 小工具與前一晚提醒（設定要從存檔讀）都在背景做
                 val app = context.applicationContext

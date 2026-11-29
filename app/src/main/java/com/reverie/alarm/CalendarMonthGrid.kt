@@ -73,7 +73,8 @@ fun MonthGrid(
     effectiveAccent: Color,
     effectiveCardBg: Color,
     onDateClick: (LocalDate) -> Unit,
-    onOpenEditSheet: () -> Unit
+    onOpenEditSheet: () -> Unit,
+    google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
     val firstDayOfMonth = ym.atDay(1)
     val leadingEmpty = if (weekStartsOnMonday) firstDayOfMonth.dayOfWeek.value - 1 else firstDayOfMonth.dayOfWeek.value % 7
@@ -107,6 +108,7 @@ fun MonthGrid(
                         hasActiveAlarm = inMonth && cellDate in activeAlarmDates,
                         isMutualOff = isMutualOff,
                         weatherCode = wxCode,
+                        google = google[cellDate]?.firstOrNull(),
                         showCapsule = inMonth && quickCapsuleDate == cellDate,
                         fontScale = fontScale,
                         theme = theme,
@@ -135,6 +137,8 @@ private fun DayCell(
     hasActiveAlarm: Boolean,
     isMutualOff: Boolean,
     weatherCode: Int?,
+    /** 當天第一筆 Google 行程 */
+    google: GCalItem?,
     showCapsule: Boolean,
     fontScale: Float,
     theme: ThemePalette,
@@ -211,12 +215,13 @@ private fun DayCell(
                 fontWeight = if (isSelected || isToday) FontWeight.Black else FontWeight.Bold,
                 lineHeight = (21 * fontScale).sp
             )
-            // 數字下方：班別名稱；沒排班的國定假日顯示假日名稱（紅字）；都沒有就留白，讓數字保持同一高度
+            // 數字下方：班別名稱；沒排班的國定假日顯示假日名稱（紅字）；再來是 Google 行程；都沒有就留白，讓數字保持同一高度
             Text(
-                text = event?.title?.let { shortShiftName(it) } ?: holiday?.let { tr(it.short) } ?: " ",
+                text = event?.title?.let { shortShiftName(it) } ?: holiday?.let { tr(it.short) } ?: google?.let { gcalTitle(it) } ?: " ",
                 color = when {
-                    event == null && holiday == null -> Color.Transparent
+                    event == null && holiday == null && google == null -> Color.Transparent
                     isSelected -> Color.White.copy(alpha = 0.92f)
+                    event == null && holiday == null -> googleColor(google).readableOn(surfaceBg, 4.5)
                     event == null -> ROSE.readableOn(surfaceBg, 4.5)
                     else -> event.type.chipText(light).readableOn(surfaceBg, 4.5)
                 },
@@ -262,16 +267,24 @@ private fun DayCell(
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 4.dp).size(11.dp)
             )
         }
-        // 底部小圓點：有私人備註或附件
-        if (hasNote) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(if (isSelected) Color.White else Color(0xFF7DD3FC).readableOn(surfaceBg, 3.0))
-            )
+        // 底部小圓點：有私人備註或附件；有 Google 行程（名稱讓給班別或假日時才需要）
+        val googleDot = google != null && (event != null || holiday != null)
+        if (hasNote || googleDot) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+            ) {
+                if (hasNote) Dot(if (isSelected) Color.White else Color(0xFF7DD3FC).readableOn(surfaceBg, 3.0), 4)
+                if (googleDot) Dot(if (isSelected) Color.White else googleColor(google).readableOn(surfaceBg, 3.0), 5)
+            }
         }
     }
+}
+
+private fun googleColor(item: GCalItem?): Color = item?.let { Color(it.color).copy(alpha = 1f) } ?: Color.Transparent
+
+@Composable
+private fun Dot(color: Color, size: Int) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(color))
 }

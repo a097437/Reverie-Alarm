@@ -4,7 +4,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.lifecycle.lifecycleScope
 import android.Manifest
@@ -66,7 +65,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.gson.Gson
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.BufferedReader
@@ -179,6 +177,9 @@ data class AppPreferences(
     val noSnoozeOnLeave: Boolean = true,
     val fadeInVolume: Boolean = true,
     val autoHolidaySafeguard: Boolean = true,
+    // ---- 起床鬧鐘的清醒確認（見 WakeCheck.kt）----
+    val wakeCheckMinutes: Int = 0,              // 關掉後幾分鐘問「你醒了嗎？」，0＝不問
+    val wakeChallenge: Int = 0,                 // 關閉前解題：0＝不用、1＝簡單、2＝進階
     // ---- 國定假日（規則見 HolidayRules.kt）----
     val holidayLabels: Boolean = true,          // 日曆標示國定假日
     val holidayMode: String = "roster",         // roster＝照班表（輪班制）／office＝見紅休（一般上班族）
@@ -188,6 +189,11 @@ data class AppPreferences(
     val eveningGuard: Boolean = true,           // 每天晚上檢查明天，有衝突才發通知
     val eveningGuardTime: String = "21:00",     // 檢查時間
     val autoCheckUpdate: Boolean = true,
+    // ---- 自動備份（見 AutoBackup.kt）----
+    val autoBackup: String = "daily",           // off／daily／weekly
+    // ---- 關掉鬧鐘後的今日氣溫日報（見 WeatherBriefing.kt）----
+    val briefingMode: String = "wake",          // off＝不播／wake＝起床等鬧鐘／all＝出門倒數也播
+    val briefingVoice: Boolean = true,          // 用語音念（關掉就只顯示畫面）
     // ---- 介面動態效果 ----
     val animationsEnabled: Boolean = true,
     val animationSpeed: String = "normal",  // fast / normal / slow
@@ -307,7 +313,9 @@ object NativeAlarmScheduler {
             ringtoneUri = alarm.ringtoneUri,
             snoozeMinutes = if (alarm.snoozeMinutes > 0) alarm.snoozeMinutes else 5,
             maxSnooze = maxSnooze,
-            fadeIn = r.fadeInVolume
+            fadeIn = r.fadeInVolume,
+            wakeCheckMin = if (alarm.stage == AlarmStage.WAKE) r.wakeCheckMinutes else 0,
+            challenge = if (alarm.stage == AlarmStage.WAKE) r.wakeChallenge else 0
         )
     }
 
@@ -387,6 +395,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         // 進背景（回桌面、切 App、鎖屏）：還在等合併的修改立刻寫入，不等 300ms
         AppPersistence.flush()
+        AutoBackup.runIfChanged(applicationContext, AppPersistence.latest)
         super.onStop()
     }
 
@@ -498,26 +507,14 @@ fun ReverieAlarmApp() {
     var partnerSync by remember { mutableStateOf(PartnerSyncState()) }
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabPagerState = rememberPagerState(initialPage = 0) { 5 }
+    // 5 大分頁：手感和月曆換月同一套（SnapPager.kt）。點底部分頁、搜尋跳轉等改 selectedTab → 平滑滑過去；
+    // 手指放開決定換頁的那一刻就更新 selectedTab。selectedTab 只在協程裡讀：換分頁時不會讓整個主畫面重組
+    val tabPager = rememberSnapPager(pageCount = 5, page = { selectedTab }, slideMs = 340, slideWithin = 4) { selectedTab = it }
+    val tabPagerState = tabPager.pager
     // 目前畫面兩側要一直保持組好的分頁數（開 App 後逐步加到 4＝全部分頁都組好）
     var tabsKeptComposed by remember { mutableIntStateOf(0) }
-    // 點底部分頁、搜尋跳轉等改 selectedTab → 平滑滑過去。
-    // selectedTab 只在協程裡讀（不當 LaunchedEffect 的鍵）：換分頁時不會讓整個主畫面重組
-    LaunchedEffect(tabPagerState) {
-        snapshotFlow { selectedTab }.collectLatest { target ->
-            if (tabPagerState.currentPage != target || tabPagerState.currentPageOffsetFraction != 0f) {
-                tabPagerState.animateScrollToPage(
-                    target,
-                    animationSpec = androidx.compose.animation.core.tween(340, easing = Motion.EnterEasing)
-                )
-            }
-        }
-    }
-    // 手指拖曳換分頁並停穩 → 更新 selectedTab
-    LaunchedEffect(tabPagerState) {
-        snapshotFlow { tabPagerState.settledPage }.collect { selectedTab = it }
-    }
     var currentYearMonth by remember { mutableStateOf(YearMonth.from(today)) }
+    GoogleCalendarReadEffect(CloudSync.user) { currentYearMonth }
     var selectedDate by remember { mutableStateOf(today) }
     var quickCapsuleDate by remember { mutableStateOf<LocalDate?>(null) }
     var batchMode by remember { mutableStateOf(false) }
@@ -525,6 +522,8 @@ fun ReverieAlarmApp() {
     var showEditSheet by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showAddAlarmDialog by remember { mutableStateOf(false) }
+    var showCopyMonth by remember { mutableStateOf(false) }
+    var showShareImage by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     val aiChat = remember { AiChatState() }
     var showAlarmCheck by remember { mutableStateOf(false) }
@@ -583,21 +582,20 @@ fun ReverieAlarmApp() {
     }
 
     // 存檔：拍一張快照交給 AppPersistence（合併 300ms 內的修改、JSON 在背景轉、只寫一次，見 AppPersistence.kt）
+    fun currentSnapshot() = PersistSnapshot(
+        events = events.toList(),
+        alarms = alarms.toList(),
+        templates = templates.toList(),
+        themeName = themePreset.name,
+        prefs = appPrefs,
+        ringtones = ringtoneLibrary.toList(),
+        partner = partnerSync
+    )
+
     fun persistAllData() {
         // 鬧鐘規則馬上更新（畫面上的試響、立即響鈴也要用最新的規則）
         NativeAlarmScheduler.rules = appPrefs
-        AppPersistence.persist(
-            context,
-            PersistSnapshot(
-                events = events.toList(),
-                alarms = alarms.toList(),
-                templates = templates.toList(),
-                themeName = themePreset.name,
-                prefs = appPrefs,
-                ringtones = ringtoneLibrary.toList(),
-                partner = partnerSync
-            )
-        )
+        AppPersistence.persist(context, currentSnapshot())
     }
 
     fun addStageAlarmsFor(newEvent: ShiftEvent, wakeOffsetMinutes: Long, leaveOffsetMinutes: Long) {
@@ -737,6 +735,51 @@ fun ReverieAlarmApp() {
         )
     }
 
+    /** 複製上個月的班表：照預覽的內容排入，提示可以「復原」（見 CopyMonth.kt） */
+    fun applyCopyPlan(target: YearMonth, plan: CopyPlan) {
+        val dates = plan.items.keys
+        if (dates.isEmpty()) return
+        val beforeEvents = events.filter { it.date in dates }
+        val beforeIds = beforeEvents.map { it.id }.toSet()
+        val beforeAlarms = alarms.filter { it.eventId in beforeIds }
+        plan.items.forEach { (d, src) ->
+            // 起床、出門提前幾分鐘：照班別模板；沒有同名模板就看上個月那天的鬧鐘，再沒有就用預設
+            val tpl = templates.firstOrNull { it.title == src.title }
+            val start = LocalDateTime.of(src.date, src.startTime)
+            fun offsetOf(stage: AlarmStage): Long? = alarms.firstOrNull { it.eventId == src.id && it.stage == stage }
+                ?.let { java.time.Duration.between(LocalDateTime.of(it.date, it.triggerTime), start).toMinutes().coerceIn(0L, 720L) }
+            val existing = events.firstOrNull { it.date == d }
+            upsertShift(
+                date = d, title = src.title, type = src.type, start = src.startTime, end = src.endTime,
+                wakeOffset = tpl?.wakeOffsetMinutes ?: offsetOf(AlarmStage.WAKE) ?: appPrefs.defaultWakeOffset.toLong(),
+                leaveOffset = tpl?.leaveOffsetMinutes ?: offsetOf(AlarmStage.LEAVE) ?: appPrefs.defaultLeaveOffset.toLong(),
+                note = existing?.note.orEmpty(), attachments = existing?.attachments.orEmpty(),
+                regenerateAlarms = true, autoSave = false
+            )
+        }
+        persistAllData()
+        logEvent(tr("複製上個月：{0} 排入 {1} 天", target, dates.size))
+        currentYearMonth = target
+        selectedTab = 0
+        val created = events.filter { it.date in dates }.map { it.id }.toSet()
+        AppToast.show(tr("📋 已排入 {0} 天的班與鬧鐘", dates.size), tr("復原")) {
+            alarms.filter { it.eventId in created }.forEach { NativeAlarmScheduler.cancelAlarm(context, it) }
+            alarms.removeAll { it.eventId in created }
+            events.removeAll { it.id in created }
+            // 復原前又另外改過的日子，以後來改的為準
+            beforeEvents.filter { ev -> events.none { it.date == ev.date } }.forEach { ev ->
+                events.add(ev)
+                beforeAlarms.filter { it.eventId == ev.id }.forEach { a ->
+                    alarms.add(a)
+                    NativeAlarmScheduler.scheduleAlarm(context, a)
+                }
+            }
+            persistAllData()
+            logEvent(tr("復原：複製上個月"))
+            AppToast.show(tr("✅ 已復原"))
+        }
+    }
+
     /** 改單一鬧鐘（時間、開關）並重新排程 */
     fun updateAlarm(alarm: ShiftAlarm, transform: (ShiftAlarm) -> ShiftAlarm) {
         val idx = alarms.indexOfFirst { it.id == alarm.id }
@@ -805,49 +848,7 @@ fun ReverieAlarmApp() {
     ) { uri ->
         if (uri != null) {
             runCatching {
-                val payload = FullBackupPayload(
-                    exportedAt = LocalDateTime.now().toString(),
-                    themeName = themePreset.name,
-                    events = events.map { ev ->
-                        SavedShiftRecord(
-                            dateStr = ev.date.toString(),
-                            templateId = ev.type.name,
-                            title = ev.title,
-                            startTime = ev.startTime.toString(),
-                            endTime = ev.endTime.toString(),
-                            colorHex = 0L,
-                            isOvernight = ev.endTime.isBefore(ev.startTime),
-                            note = ev.note
-                        )
-                    },
-                    alarms = alarms.map { al ->
-                        SavedAlarmItem(
-                            id = al.requestCode,
-                            label = "${al.date}|${al.stage.name}|${al.label}",
-                            hour = al.triggerTime.hour,
-                            minute = al.triggerTime.minute,
-                            enabled = al.enabled,
-                            ringtoneUri = al.ringtoneUri,
-                            ringtoneName = al.ringtoneName,
-                            maxSnoozeCount = al.maxSnoozeCount
-                        )
-                    },
-                    templates = templates.map { tpl ->
-                        SavedShiftTemplate(
-                            id = tpl.id,
-                            name = "${tpl.type.name}|${tpl.title}|${tpl.wakeOffsetMinutes}|${tpl.leaveOffsetMinutes}",
-                            startTime = tpl.startTime.toString(),
-                            endTime = tpl.endTime.toString(),
-                            colorHex = 0L,
-                            isOvernight = tpl.isOff
-                        )
-                    },
-                    preferences = appPrefs,
-                    ringtoneLibrary = ringtoneLibrary.toList(),
-                    partnerSync = partnerSync,
-                    eventsV2 = events.map { it.toDto() },
-                    alarmsV2 = alarms.map { it.toDto() }
-                )
+                val payload = currentSnapshot().toBackup(LocalDateTime.now())
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(gson.toJson(payload).toByteArray(Charsets.UTF_8))
                 }
@@ -859,49 +860,67 @@ fun ReverieAlarmApp() {
         }
     }
 
-    val importJsonLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            // 備份檔可能來自別人：先完整驗證、整理成乾淨的資料（見 ImportGuard），全部沒問題才一次套用，
-            // 失敗時原本的資料完全不動
-            runCatching {
-                val content = ImportGuard.readText(context, uri)
-                val clean = ImportGuard.parseBackup(context.packageName, gson, content, today)
+    /** 整份換成 [to] 的資料並重新排程（還原備份、復原還原共用） */
+    fun replaceAllData(to: PersistSnapshot) {
+        runCatching { MorandiTheme.valueOf(to.themeName) }.getOrNull()?.let { themePreset = it }
+        appPrefs = to.prefs
+        partnerSync = to.partner
+        if (to.templates.isNotEmpty()) {
+            templates.clear()
+            templates.addAll(to.templates)
+        }
+        alarms.forEach { NativeAlarmScheduler.cancelAlarm(context, it) }
+        events.clear()
+        events.addAll(to.events)
+        alarms.clear()
+        alarms.addAll(to.alarms)
+        ringtoneLibrary.clear()
+        ringtoneLibrary.addAll(to.ringtones)
+        persistAllData() // 會重新排程所有鬧鐘
+    }
 
-                clean.themeName?.let { name -> runCatching { MorandiTheme.valueOf(name) }.getOrNull()?.let { themePreset = it } }
-                appPrefs = clean.prefs
-                partnerSync = clean.partnerSync
-                if (clean.templates.isNotEmpty()) {
-                    templates.clear()
-                    templates.addAll(clean.templates)
-                }
-                alarms.forEach { NativeAlarmScheduler.cancelAlarm(context, it) }
-                events.clear()
-                events.addAll(clean.events)
-                alarms.clear()
-                alarms.addAll(clean.alarms)
-                // 鈴聲庫：內建鈴聲在前，加上備份裡使用者自己的音檔
-                val mergedRt = BuiltInRingtones.mergeLibrary(context, clean.ringtones)
-                ringtoneLibrary.clear()
-                ringtoneLibrary.addAll(mergedRt)
-                // 舊備份裡的系統音效設定換成新的內建鈴聲
-                appPrefs = BuiltInRingtones.migratePrefs(context, appPrefs)
-                for (i in alarms.indices) alarms[i] = BuiltInRingtones.migrateAlarm(context, alarms[i])
-
-                persistAllData() // 會重新排程所有鬧鐘
-                logEvent(tr("成功從 JSON 還原 {0} 筆排班與 {1} 個鬧鐘", events.size, alarms.size))
-                if (clean.skipped > 0) AppLog.w("Import", "備份還原：略過 ${clean.skipped} 筆格式不正確的資料")
-                AppToast.show(
-                    if (clean.skipped > 0) tr("✅ 備份還原完成（略過 {0} 筆格式不正確的資料）", clean.skipped)
-                    else tr("✅ 備份還原完成！")
+    /**
+     * 從備份檔還原。備份檔可能來自別人：先完整驗證、整理成乾淨的資料（見 ImportGuard），全部沒問題才一次套用，
+     * 失敗時原本的資料完全不動；成功後提示上可以「復原」
+     */
+    fun restoreBackup(uri: Uri) {
+        runCatching {
+            val content = ImportGuard.readText(context, uri)
+            val clean = ImportGuard.parseBackup(context.packageName, gson, content, today)
+            val before = currentSnapshot()
+            replaceAllData(
+                PersistSnapshot(
+                    events = clean.events,
+                    // 舊備份裡的系統音效設定換成新的內建鈴聲
+                    alarms = clean.alarms.map { BuiltInRingtones.migrateAlarm(context, it) },
+                    templates = clean.templates,
+                    themeName = clean.themeName ?: themePreset.name,
+                    prefs = BuiltInRingtones.migratePrefs(context, clean.prefs),
+                    // 鈴聲庫：內建鈴聲在前，加上備份裡使用者自己的音檔
+                    ringtones = BuiltInRingtones.mergeLibrary(context, clean.ringtones),
+                    partner = clean.partnerSync
                 )
-            }.onFailure {
-                AppLog.w("Import", "備份還原失敗", it)
-                AppToast.show(if (it is ImportException) it.message ?: tr("❌ 還原失敗：格式不相容") else tr("❌ 還原失敗：格式不相容"))
+            )
+            logEvent(tr("成功從 JSON 還原 {0} 筆排班與 {1} 個鬧鐘", events.size, alarms.size))
+            if (clean.skipped > 0) AppLog.w("Import", "備份還原：略過 ${clean.skipped} 筆格式不正確的資料")
+            AppToast.show(
+                if (clean.skipped > 0) tr("✅ 備份還原完成（略過 {0} 筆格式不正確的資料）", clean.skipped)
+                else tr("✅ 備份還原完成！"),
+                tr("復原")
+            ) {
+                replaceAllData(before)
+                logEvent(tr("復原：換回還原前的資料"))
+                AppToast.show(tr("✅ 已復原"))
             }
+        }.onFailure {
+            AppLog.w("Import", "備份還原失敗", it)
+            AppToast.show(if (it is ImportException) it.message ?: tr("❌ 還原失敗：格式不相容") else tr("❌ 還原失敗：格式不相容"))
         }
     }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) restoreBackup(uri) }
 
     val exportLogLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -1268,7 +1287,10 @@ fun ReverieAlarmApp() {
                         },
                         onSearch = { showSearchDialog = true },
                         onAddShift = { showEditSheet = true },
-                        onAddAlarm = { showAddAlarmDialog = true }
+                        onAddAlarm = { showAddAlarmDialog = true },
+                        // 看別人的班表時不能複製，也不替別人分享
+                        onCopyMonth = if (viewingOwnerCode == null) ({ showCopyMonth = true }) else null,
+                        onShareImage = if (viewingOwnerCode == null) ({ showShareImage = true }) else null
                     )
                     // 唯讀共享日曆警示橫幅（網頁版 shared-readonly-banner）
                     if (viewingOwnerCode != null) {
@@ -1320,14 +1342,16 @@ fun ReverieAlarmApp() {
                         // 5 個分頁都一直組好：開始滑的那一幀不用再從頭組出新分頁（以前那一幀要 20ms）。
                         // App 開啟後再一頁一頁補上，不拖慢第一個畫面
                         beyondViewportPageCount = tabsKeptComposed,
+                        flingBehavior = tabPager.fling,
                         key = { it }
                     ) { page ->
                     when (page) {
                         0 -> {
                             if (viewMode == CalendarViewMode.MONTH) {
                                 CalendarScreen(
+                                    google = if (viewingOwnerCode != null) emptyMap() else GoogleCalendarRead.byDate,
                                     onOpenWeather = { toolSection = ToolSection.WEATHER; selectedTab = 3 },
-                                    yearMonth = currentYearMonth,
+                                    yearMonth = { currentYearMonth },
                                     today = today,
                                     selectedDate = selectedDate,
                                     quickCapsuleDate = if (viewingOwnerCode != null) null else quickCapsuleDate,
@@ -1396,6 +1420,7 @@ fun ReverieAlarmApp() {
                             } else {
                                 ExtraCalendarViews(
                                     viewMode = viewMode,
+                                    google = if (viewingOwnerCode != null) emptyMap() else GoogleCalendarRead.byDate,
                                     selectedDate = selectedDate,
                                     yearMonth = currentYearMonth,
                                     events = displayEvents,
@@ -1767,6 +1792,8 @@ fun ReverieAlarmApp() {
                 },
                 onExportBackup = { exportJsonLauncher.launch("ReverieAlarm_Backup_${today}.json") },
                 onImportBackup = { importJsonLauncher.launch(arrayOf("application/json")) },
+                snapshot = { currentSnapshot() },
+                onRestoreBackup = { restoreBackup(it) },
                 // 前一晚提醒：現在檢查一次（和晚上自動檢查走同一條路）
                 onTestEveningGuard = {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -1895,6 +1922,41 @@ fun ReverieAlarmApp() {
             )
         }
 
+        // 複製上個月的班表（「⋮」選單）
+        MotionHost(showCopyMonth) {
+            CopyMonthDialog(
+                viewing = remember { currentYearMonth },
+                byDate = remember(events.toList()) { firstEventByDate(events) },
+                today = today,
+                weekStartsOnMonday = appPrefs.weekStartsOnMonday,
+                holidayPolicy = holidayPolicy,
+                // 日程不算班；自訂班別（有同名模板）可以複製
+                copyable = { ev -> ev.type != ShiftType.CUSTOM || templates.any { it.title == ev.title } },
+                resolve = { ev ->
+                    templates.firstOrNull { it.title == ev.title }
+                        ?.let { t -> ev.copy(type = if (t.isOff) ShiftType.OFF else t.type, startTime = t.startTime, endTime = t.endTime) } ?: ev
+                },
+                theme = currentTheme,
+                onApply = { target, plan ->
+                    showCopyMonth = false
+                    applyCopyPlan(target, plan)
+                },
+                onDismiss = { showCopyMonth = false }
+            )
+        }
+
+        // 分享班表圖片（「⋮」選單）
+        MotionHost(showShareImage) {
+            ShareScheduleDialog(
+                viewing = remember { currentYearMonth },
+                byDate = remember(events.toList()) { firstEventByDate(events) },
+                weekStartsOnMonday = appPrefs.weekStartsOnMonday,
+                holidayPolicy = holidayPolicy,
+                theme = currentTheme,
+                onDismiss = { showShareImage = false }
+            )
+        }
+
         MotionHost(showTemplateDialog) {
             TemplateEditorDialog(
                 initialTemplate = editingTemplateTarget,
@@ -1921,7 +1983,8 @@ fun ReverieAlarmApp() {
 // ============================================================================
 @Composable
 fun CalendarScreen(
-    yearMonth: YearMonth,
+    /** 目前年月（只在協程裡讀，換月時月曆畫面不重組） */
+    yearMonth: () -> YearMonth,
     today: LocalDate,
     selectedDate: LocalDate,
     quickCapsuleDate: LocalDate?,
@@ -1948,7 +2011,9 @@ fun CalendarScreen(
     onToggleAlarm: (ShiftAlarm) -> Unit,
     onTestRing: (ShiftAlarm) -> Unit = {},
     onAddAlarm: () -> Unit = {},
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    /** Google 日曆的行程（只顯示） */
+    google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
     // 表頭存星期幾本身（不是文字），週末上色不受語言影響
     val weekHeaders = if (weekStartsOnMonday) {
@@ -1957,31 +2022,11 @@ fun CalendarScreen(
         listOf(java.time.DayOfWeek.SUNDAY) + java.time.DayOfWeek.entries.dropLast(1)
     }
 
-    // ---- 月份分頁器：跟手拖曳、吸附／回彈；頂部 < > 也用同一個動畫 ----
-    val monthPagerState = rememberPagerState(initialPage = pageOfMonth(yearMonth)) { MONTH_PAGE_COUNT }
-    val latestYearMonth by rememberUpdatedState(yearMonth)
-    val latestOnMonthChange by rememberUpdatedState(onMonthChange)
-    // 外部（頂部 < >、回到今天、搜尋跳轉）改月份 → 平滑滑過去；跨太多月就直接跳
-    LaunchedEffect(yearMonth) {
-        val target = pageOfMonth(yearMonth)
-        if (monthPagerState.currentPage != target || monthPagerState.currentPageOffsetFraction != 0f) {
-            if (kotlin.math.abs(target - monthPagerState.currentPage) <= 2) {
-                monthPagerState.animateScrollToPage(
-                    target,
-                    animationSpec = androidx.compose.animation.core.tween(380, easing = Motion.EnterEasing)
-                )
-            } else {
-                monthPagerState.scrollToPage(target)
-            }
-        }
-    }
-    // 手指拖曳換頁並停穩 → 回報新月份（同步頂部年月標題）
-    LaunchedEffect(monthPagerState) {
-        snapshotFlow { monthPagerState.settledPage }.collect { page ->
-            val ym = monthOfPage(page)
-            if (ym != latestYearMonth) latestOnMonthChange(ym)
-        }
-    }
+    // ---- 月份分頁器：1:1 跟手、放開依距離／速度吸附或回彈；頂部 < > 也走同一個分頁器（SnapPager.kt） ----
+    val monthPager = rememberSnapPager(
+        pageCount = MONTH_PAGE_COUNT, page = { pageOfMonth(yearMonth()) }, slideMs = 380, slideWithin = 2
+    ) { onMonthChange(monthOfPage(it)) }
+    val monthPagerState = monthPager.pager
 
     // 月曆用的查表：資料變了才重建，格子裡 O(1) 查（原本每一格都掃一次整份班表與鬧鐘清單）。
     // events／alarms 是 SnapshotStateList 時，derivedStateOf 會在內容改變時自動重算
@@ -2089,9 +2134,12 @@ fun CalendarScreen(
                         if (contrastRatio(effectiveCardBg, theme.bgBase) < 1.25) theme.borderColor.readableOn(effectiveCardBg, 1.5) else Color.Transparent,
                         RoundedCornerShape(22.dp)
                     )
-                    .padding(CAL_GRID_PAD.dp),
-                pageSpacing = 14.dp,
+                    .padding(vertical = CAL_GRID_PAD.dp),
+                // 左右內距放在分頁器裡面：拖曳時格子一路滑到底板邊緣，不會在內距處被切掉
+                contentPadding = PaddingValues(horizontal = CAL_GRID_PAD.dp),
+                pageSpacing = (CAL_GRID_PAD * 2 + 4).dp,
                 beyondViewportPageCount = 1,
+                flingBehavior = monthPager.fling,
                 verticalAlignment = Alignment.Top,
                 key = { it }
             ) { page ->
@@ -2102,6 +2150,7 @@ fun CalendarScreen(
                     selectedDate = selectedDate,
                     quickCapsuleDate = quickCapsuleDate,
                     eventByDate = eventByDate,
+                    google = google,
                     activeAlarmDates = activeAlarmDates,
                     batchSelected = batchSet,
                     partnerOff = partnerOffSet,
@@ -2218,6 +2267,8 @@ fun CalendarScreen(
                             }
                         }
                     }
+
+                    google[selectedDate]?.let { GoogleDayList(it, theme) }
 
                     HorizontalDivider(color = theme.borderColor.copy(alpha = 0.7f))
 
