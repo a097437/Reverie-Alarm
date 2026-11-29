@@ -441,6 +441,50 @@ private fun SwatchDot(hex: String, selected: Boolean, ringColor: Color, onClick:
 }
 
 
+/** 起床燈：起床前手電筒漸亮幾分鐘、試一次 */
+@Composable
+private fun SunriseSetting(prefs: AppPreferences, palette: ThemePalette, onUpdate: (AppPreferences) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    // 查詢手電筒會連到相機服務，放到背景
+    val torch by androidx.compose.runtime.produceState<Result<Torch.Info?>?>(null) {
+        value = Result.success(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Torch.info(context) })
+    }
+    Text(tr("起床燈（起床鬧鐘響之前，手電筒慢慢變亮）"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textMuted)
+    SegmentedPicker(
+        SunriseLight.MINUTES.map { it.toString() to if (it == 0) tr("不開燈") else tr("{0} 分鐘", it) },
+        prefs.sunriseMinutes.toString(), palette
+    ) { onUpdate(prefs.copy(sunriseMinutes = it.toInt())) }
+    val found = torch
+    if (prefs.sunriseMinutes > 0 && found != null) {
+        val t = found.getOrNull()
+        Text(
+            when {
+                t == null -> tr("找不到手電筒，這支手機用不了起床燈")
+                t.maxLevel <= 1 -> tr("這支手機的手電筒不能調亮度：不會漸亮，鬧鐘響的時候直接開燈")
+                else -> tr("手機背面朝上放著效果最好。響鈴時維持最亮，貪睡或關掉鬧鐘就關燈；漸亮時自己關掉手電筒，這次就不再開")
+            },
+            fontSize = 10.sp, color = palette.textMuted
+        )
+        if (t != null && t.maxLevel > 1) Row {
+            WebButton(
+                if (testing) tr("漸亮中…") else tr("試一次（10 秒）"), palette,
+                filled = false, icon = Tabler.Bulb, fontSize = 12.sp, vertical = 8.dp, enabled = !testing
+            ) {
+                testing = true
+                scope.launch {
+                    try {
+                        if (!SunriseLight.preview(context)) AppToast.show(tr("手電筒或相機正在使用，等一下再試"))
+                    } finally {
+                        testing = false
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 網頁版風格的底部大面板（滑入／滑出動畫由 MotionBottomSheet 負責） */
 @Composable
 fun BottomPanel(
@@ -703,6 +747,7 @@ fun SettingsSheet(
                     listOf("0" to tr("往上滑"), "1" to tr("再答簡單題"), "2" to tr("再答進階題")),
                     prefs.wakeChallenge.toString(), palette
                 ) { onUpdate(prefs.copy(wakeChallenge = it.toInt())) }
+                SunriseSetting(prefs, palette, onUpdate)
                 ToggleRow(tr("漸進式音量增強（由小到大喚醒）"), tr("響鈴前 12 秒平滑提升音量，避免驚嚇"), prefs.fadeInVolume, palette) {
                     onUpdate(prefs.copy(fadeInVolume = it))
                 }
@@ -836,6 +881,7 @@ val APP_CHANGELOG get() = listOf(
     ChangelogEntry(
         "v2.8.0", "2026.11.30", listOf(
             tr("清醒確認：關掉起床鬧鐘後會問「你醒了嗎？」，沒回應就再響；也可以設定答對算術題才能關"),
+            tr("起床燈：起床鬧鐘響之前，手電筒從最暗慢慢變到最亮"),
             tr("自動備份：每天或每週自動存到手機「下載」資料夾，也能另外存一份到 Google 雲端硬碟；還原後可以復原"),
             tr("複製上個月的班表：對齊星期或日期，先預覽再套用；整月班表可以存成圖片分享"),
             tr("Google 日曆：在班表看到自己的 Google 行程，也能一鍵把班表寫到 Google 日曆"),

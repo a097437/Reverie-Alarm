@@ -157,6 +157,7 @@ object ImportGuard {
             maxSnoozeCount = p0.maxSnoozeCount.coerceIn(0, 10),
             wakeCheckMinutes = p0.wakeCheckMinutes.takeIf { it in WakeCheck.MINUTES } ?: 0,
             wakeChallenge = p0.wakeChallenge.coerceIn(0, 2),
+            sunriseMinutes = p0.sunriseMinutes.takeIf { it in SunriseLight.MINUTES } ?: 0,
             autoBackup = p0.autoBackup.takeIf { it in setOf("off", "daily", "weekly") } ?: "daily",
             briefingMode = p0.briefingMode.takeIf { it in setOf("off", "wake", "all") } ?: "wake"
         )

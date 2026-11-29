@@ -33,7 +33,10 @@ class AlarmReceiver : BroadcastReceiver() {
         if (key.startsWith(AlarmEngine.TIMER_PREFIX)) ToolNotifications.cancelTimer(context)
         // 桌面小工具改顯示下一個鬧鐘（背景執行緒做；接著啟動的響鈴服務會讓 App 一直活著）
         val app = context.applicationContext
-        WidgetWork.post { ShiftWidgetProvider.refresh(app) }
+        WidgetWork.post {
+            ShiftWidgetProvider.refresh(app)
+            runCatching { SunriseLight.scheduleNext(app) } // 下一個起床鬧鐘的漸亮
+        }
 
         val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
             action = AlarmRingService.ACTION_START

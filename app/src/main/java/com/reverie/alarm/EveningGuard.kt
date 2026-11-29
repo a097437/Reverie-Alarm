@@ -154,6 +154,7 @@ object EveningGuard {
         NativeAlarmScheduler.rules = prefs
         changed.forEach { NativeAlarmScheduler.scheduleAlarm(context, it) } // 關掉＝取消排程，打開＝重新排入
         runCatching { ShiftWidgetProvider.refresh(context) }
+        runCatching { SunriseLight.scheduleNext(context) }
         return changed.size
     }
 

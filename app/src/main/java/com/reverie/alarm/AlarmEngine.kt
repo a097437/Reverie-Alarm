@@ -38,7 +38,9 @@ data class AlarmSpec(
     /** 這是清醒確認的第幾輪再響（0＝原本的鬧鐘） */
     val checkRound: Int = 0,
     /** 關閉前要解的題目：0＝不用、1＝簡單、2＝進階 */
-    val challenge: Int = 0
+    val challenge: Int = 0,
+    /** 起床燈：響之前幾分鐘手電筒開始漸亮（0＝不用，見 SunriseLight.kt） */
+    val sunriseMin: Int = 0
 ) {
     fun triggerDateTime(): LocalDateTime = LocalDateTime.parse(triggerLocal)
     fun triggerMillis(): Long = triggerDateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -181,10 +183,12 @@ object AlarmEngine {
             if (!stillWanted) cancel(context, old.key)
         }
         var ok = 0
-        enabledSpecs.forEach { spec ->
+        // 由近到遠排：系統限制每個 App 的鬧鐘數量，萬一排不下，排不進去的是最遠的
+        enabledSpecs.sortedBy { it.triggerLocal }.forEach { spec ->
             // 已在清單裡的鬧鐘保留它的貪睡次數紀錄
             if (schedule(context, spec)) ok++
         }
+        runCatching { SunriseLight.scheduleNext(context) }.onFailure { AppLog.w("Light", "排起床燈失敗", it) }
         val next = enabledSpecs.mapNotNull { runCatching { it.triggerDateTime() }.getOrNull() }.filter { it.isAfter(LocalDateTime.now()) }.minOrNull()
         AppLog.i("Alarm", "同步排程：開啟中 ${enabledSpecs.size} 個，排入 $ok 個（其餘時間已過），下一個 ${next ?: "無"}，精準鬧鐘權限=${canScheduleExact(context)}")
     }
@@ -192,7 +196,8 @@ object AlarmEngine {
     /** 開機、更新 App、改時間或時區之後，把清單裡的鬧鐘全部重新排程 */
     fun rescheduleAll(context: Context) {
         val all = synchronized(lock) { readRegistry(context).values.toList() }
-        val ok = all.count { schedule(context, it) }
+        val ok = all.sortedBy { it.triggerLocal }.count { schedule(context, it) }
+        runCatching { SunriseLight.scheduleNext(context) }.onFailure { AppLog.w("Light", "排起床燈失敗", it) }
         AppLog.i("Alarm", "重新排程全部鬧鐘：$ok / ${all.size} 個")
     }
 

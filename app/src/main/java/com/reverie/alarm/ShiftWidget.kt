@@ -134,11 +134,11 @@ private object WidgetData {
         return if (holiday != null) "$base · ${tr(holiday.short)}" else base
     }
 
-    /** 下一個會響的鬧鐘（計時器不算） */
+    /** 下一個會響的鬧鐘（計時器、等著清醒確認的再響不算） */
     fun nextAlarm(context: Context): Pair<AlarmSpec, LocalDateTime>? {
         val now = LocalDateTime.now()
         return AlarmEngine.allSpecs(context)
-            .filter { !it.key.startsWith(AlarmEngine.TIMER_PREFIX) }
+            .filter { !it.key.startsWith(AlarmEngine.TIMER_PREFIX) && !it.isWakeCheck }
             .mapNotNull { spec -> runCatching { spec to spec.triggerDateTime() }.getOrNull() }
             .filter { it.second.isAfter(now) }
             .minByOrNull { it.second }

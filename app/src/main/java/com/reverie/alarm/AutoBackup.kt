@@ -75,7 +75,8 @@ fun PersistSnapshot.toBackup(now: LocalDateTime): FullBackupPayload = FullBackup
     },
     preferences = prefs,
     ringtoneLibrary = ringtones,
-    partnerSync = partner.copy(googleAccountEmail = null),
+    // 不含登入的 Email，也不含訂閱對象的班表（那是別人的資料，還原後會重新同步）
+    partnerSync = partner.copy(googleAccountEmail = null, subscriptions = null),
     eventsV2 = events.map { it.toDto() },
     alarmsV2 = alarms.map { it.toDto() }
 )
@@ -202,7 +203,8 @@ object AutoBackup {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeToFolder(context: Context, name: String, bytes: ByteArray) {
         val cr = context.contentResolver
-        val existing = list(context).firstOrNull { it.name == name }
+        // 用日期認：重新安裝過時同名檔會被系統改成「… (1).json」，之後要繼續更新同一個
+        val existing = list(context).firstOrNull { autoBackupDate(it.name) == autoBackupDate(name) }
         if (existing != null) {
             writeTo(context, existing.uri, bytes)
         } else {

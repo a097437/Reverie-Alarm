@@ -130,6 +130,7 @@ class AlarmRingService : Service() {
         currentSpec = spec
         ringingKey = spec.key
         WakeCheck.onRinging(applicationContext, spec)
+        runCatching { SunriseLight.onRinging(applicationContext, spec) }.onFailure { AppLog.w("Light", "響鈴開燈失敗", it) }
 
         AlarmEngine.ensureChannel(this)
         val notification = buildNotification(spec)
@@ -283,6 +284,7 @@ class AlarmRingService : Service() {
         }
         currentSpec = null
         ringingKey = null
+        runCatching { SunriseLight.onRingStopped(applicationContext) }
         // 通知響鈴畫面關閉
         sendBroadcast(Intent(ACTION_CLOSE_UI).setPackage(packageName))
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -293,6 +295,7 @@ class AlarmRingService : Service() {
 
     override fun onDestroy() {
         ringingKey = null
+        runCatching { SunriseLight.onRingStopped(applicationContext) }
         handler.removeCallbacksAndMessages(null)
         stopSoundAndVibration()
         runCatching { wakeLock?.release() }

@@ -23,6 +23,8 @@
     <!-- 響鈴服務 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 起床燈：鬧鐘響之前手電筒漸亮（有精準鬧鐘權限的鬧鐘 App 才能用的類型） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 重開機後恢復鬧鐘 -->
@@ -153,6 +155,15 @@
             android:name=".AlarmRingService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 起床燈：排程時間到、漸亮服務 -->
+        <receiver
+            android:name=".SunriseReceiver"
+            android:exported="false" />
+        <service
+            android:name=".SunriseService"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted" />
 
         <!-- 全螢幕響鈴畫面 -->
         <activity

@@ -180,6 +180,7 @@ data class AppPreferences(
     // ---- 起床鬧鐘的清醒確認（見 WakeCheck.kt）----
     val wakeCheckMinutes: Int = 0,              // 關掉後幾分鐘問「你醒了嗎？」，0＝不問
     val wakeChallenge: Int = 0,                 // 關閉前解題：0＝不用、1＝簡單、2＝進階
+    val sunriseMinutes: Int = 0,                // 起床燈：響之前幾分鐘手電筒漸亮，0＝不開（見 SunriseLight.kt）
     // ---- 國定假日（規則見 HolidayRules.kt）----
     val holidayLabels: Boolean = true,          // 日曆標示國定假日
     val holidayMode: String = "roster",         // roster＝照班表（輪班制）／office＝見紅休（一般上班族）
@@ -315,7 +316,8 @@ object NativeAlarmScheduler {
             maxSnooze = maxSnooze,
             fadeIn = r.fadeInVolume,
             wakeCheckMin = if (alarm.stage == AlarmStage.WAKE) r.wakeCheckMinutes else 0,
-            challenge = if (alarm.stage == AlarmStage.WAKE) r.wakeChallenge else 0
+            challenge = if (alarm.stage == AlarmStage.WAKE) r.wakeChallenge else 0,
+            sunriseMin = if (alarm.stage == AlarmStage.WAKE) r.sunriseMinutes else 0
         )
     }
 
@@ -760,6 +762,7 @@ fun ReverieAlarmApp() {
         persistAllData()
         logEvent(tr("複製上個月：{0} 排入 {1} 天", target, dates.size))
         currentYearMonth = target
+        selectedDate = dates.min() // 週／日視圖也會跳到那裡
         selectedTab = 0
         val created = events.filter { it.date in dates }.map { it.id }.toSet()
         AppToast.show(tr("📋 已排入 {0} 天的班與鬧鐘", dates.size), tr("復原")) {
