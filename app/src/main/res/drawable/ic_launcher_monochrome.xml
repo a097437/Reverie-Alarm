@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App 圖示單色層（Android 13 起的主題圖示）：錶框＋指針＋星星，顏色由系統套用 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M46.75,26.95A28,28 0,1 1,26.95 46.75A1.8,1.8 0,0 1,30.48 47.46A19.9,19.9 0,1 0,47.46 30.48A1.8,1.8 0,0 1,46.75 26.95ZM47.88,50.18L47.88,37.68A2.3,2.3 0,0 1,52.48 37.68L52.48,48.85L58.26,52.19A2.3,2.3 0,0 1,55.96 56.18L49.03,52.18A2.3,2.3 0,0 1,47.88 50.18ZM34.17,29.17A6.25,6.25 0,0 0,38.07 34.17A6.25,6.25 0,0 0,34.17 39.17A6.25,6.25 0,0 0,30.27 34.17A6.25,6.25 0,0 0,34.17 29.17Z" />
+</vector>

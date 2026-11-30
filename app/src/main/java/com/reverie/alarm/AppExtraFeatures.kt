@@ -90,7 +90,9 @@ fun ExtraCalendarViews(
     onDateChange: (LocalDate) -> Unit = {},
     onOpenDay: (LocalDate) -> Unit = {},
     onEditDate: (LocalDate) -> Unit = {},
-    google: Map<LocalDate, List<GCalItem>> = emptyMap()
+    google: Map<LocalDate, List<GCalItem>> = emptyMap(),
+    /** 年視圖的 ‹ ›：加減幾年 */
+    onChangeYear: (Long) -> Unit = {}
 ) {
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
@@ -119,7 +121,20 @@ fun ExtraCalendarViews(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    Text(tr("{0}年 全年排班總覽 (點擊月份跳轉)", year), fontSize = 15.sp, fontWeight = FontWeight.Black, color = theme.textMain)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(
+                            Tabler.ChevronLeft, contentDescription = tr("上一年"), tint = theme.textMain,
+                            modifier = Modifier.size(36.dp).clip(CircleShape).clickable { onChangeYear(-1) }.padding(8.dp)
+                        )
+                        Text(
+                            tr("{0}年 全年排班總覽 (點擊月份跳轉)", year), fontSize = 14.sp, fontWeight = FontWeight.Black, color = theme.textMain,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Tabler.ChevronRight, contentDescription = tr("下一年"), tint = theme.textMain,
+                            modifier = Modifier.size(36.dp).clip(CircleShape).clickable { onChangeYear(1) }.padding(8.dp)
+                        )
+                    }
                 }
                 items((1..12).chunked(3)) { rowMonths ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

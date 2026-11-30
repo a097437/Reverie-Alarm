@@ -256,13 +256,10 @@ fun AiScheduleScreen(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 12.dp)) {
             Icon(Tabler.Sparkles, contentDescription = null, tint = theme.accentText, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr("AI快速排班"), fontSize = 17.sp, fontWeight = FontWeight.Black, color = theme.textMain)
-                Text(
-                    if (signedIn) tr("用聊的、用說的，或拍一張班表照片") else tr("打字或用說的，一次排好很多天"),
-                    fontSize = 11.sp, color = theme.textMuted
-                )
-            }
+            Text(
+                if (signedIn) tr("用聊的、用說的，或拍一張班表照片") else tr("打字或用說的，一次排好很多天"),
+                fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = theme.textMuted, modifier = Modifier.weight(1f)
+            )
             if (state.messages.isNotEmpty()) {
                 Icon(
                     Tabler.Refresh, contentDescription = tr("重新開始"), tint = theme.textMuted,

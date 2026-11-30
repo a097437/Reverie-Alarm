@@ -102,7 +102,7 @@ fun AutoBackupSection(
                 last > 0 -> tr("手機「下載／{0}」· 上次 {1} · 保留最近 7 份", AutoBackup.FOLDER, stamp(last))
                 else -> tr("存在手機「下載／{0}」，保留最近 7 份；移除 App 檔案還在", AutoBackup.FOLDER)
             },
-            fontSize = 11.sp, color = if (err != null) ROSE.readableOn(palette.bgElevated, 4.5) else palette.textMuted
+            fontSize = 11.sp, lineHeight = 16.sp, color = if (err != null) ROSE.readableOn(palette.bgElevated, 4.5) else palette.textMuted
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             WebButton(
@@ -173,7 +173,7 @@ fun AutoBackupSection(
                         cTime > 0 -> tr("上次 {0}，每次備份都會更新這個檔", stamp(cTime))
                         else -> tr("每次備份都會更新這個檔")
                     },
-                    fontSize = 10.sp, color = if (cloud != null && cErr != null) ROSE.readableOn(palette.bgCard, 4.5) else palette.textMuted
+                    fontSize = 10.sp, lineHeight = 15.sp, color = if (cloud != null && cErr != null) ROSE.readableOn(palette.bgCard, 4.5) else palette.textMuted
                 )
             }
             if (cloud != null) {
@@ -184,7 +184,7 @@ fun AutoBackupSection(
                 )
             }
         }
-        Text(tr("備份含備註與鬧鐘；附件與匯入的音樂只記位置，不含檔案本身。"), fontSize = 10.sp, color = palette.textMuted)
+        Text(tr("備份含備註與鬧鐘；附件與匯入的音樂只記位置，不含檔案本身。"), fontSize = 10.sp, lineHeight = 15.sp, color = palette.textMuted)
     }
 
     val holder = remember { arrayOfNulls<BackupFile>(1) }

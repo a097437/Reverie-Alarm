@@ -389,7 +389,7 @@ fun ReverieDrawerContent(
                     IconTile(Tabler.Settings, Color.White, palette.accent, size = 44, iconSize = 22, solid = true)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(tr("系統與質感主題設定"), fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.textMain)
+                        Text(tr("設定"), fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.textMain)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(palette.accent))
                             Spacer(Modifier.width(6.dp))
@@ -563,18 +563,7 @@ private fun DrawerMonthStats(
     palette: ThemePalette
 ) {
     val ym = currentYearMonth()
-    val monthEvents = events.filter { YearMonth.from(it.date) == ym }
-    val early = monthEvents.count { it.type == ShiftType.EARLY }
-    val evening = monthEvents.count { it.type == ShiftType.EVENING }
-    val night = monthEvents.count { it.type == ShiftType.NIGHT }
-    val offDays = monthEvents.count { it.type == ShiftType.OFF }
-    val totalHours = monthEvents.filter { it.type != ShiftType.OFF }.sumOf { ev ->
-        val s = ev.startTime.toSecondOfDay() / 60
-        val e = ev.endTime.toSecondOfDay() / 60
-        val diff = if (e <= s) (24 * 60 - s + e) else (e - s)
-        diff / 60.0
-    }
-    val hoursText = if (totalHours % 1.0 == 0.0) totalHours.toInt().toString() else String.format("%.1f", totalHours)
+    val summary = monthSummary(ym, events)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -588,13 +577,13 @@ private fun DrawerMonthStats(
             Icon(Tabler.ChartBar, contentDescription = null, tint = palette.accentText, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(4.dp))
             Text(tr("{0}月排班工時統計", ym.monthValue), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.accentText, modifier = Modifier.weight(1f))
-            Text(tr("預估 {0} hr", hoursText), fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = palette.textMain.copy(alpha = 0.85f))
+            Text(tr("預估 {0} hr", hoursText(summary.minutes)), fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = palette.textMain.copy(alpha = 0.85f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCell(tr("早班"), early, ShiftType.EARLY.accentDot, palette, Modifier.weight(1f))
-            StatCell(tr("晚班"), evening, ShiftType.EVENING.badgeText, palette, Modifier.weight(1f))
-            StatCell(tr("夜班"), night, ShiftType.NIGHT.badgeText, palette, Modifier.weight(1f))
-            StatCell(tr("休假"), offDays, ShiftType.OFF.accentDot, palette, Modifier.weight(1f))
+            StatCell(tr("早班"), summary.days(ShiftType.EARLY), ShiftType.EARLY.accentDot, palette, Modifier.weight(1f))
+            StatCell(tr("晚班"), summary.days(ShiftType.EVENING), ShiftType.EVENING.badgeText, palette, Modifier.weight(1f))
+            StatCell(tr("夜班"), summary.days(ShiftType.NIGHT), ShiftType.NIGHT.badgeText, palette, Modifier.weight(1f))
+            StatCell(tr("休假"), summary.days(ShiftType.OFF), ShiftType.OFF.accentDot, palette, Modifier.weight(1f))
         }
         // 國定假日上班的天數（不含補假）：方便核對加倍工資
         val holidayWork = DayResolver.holidayWorkDays(ym, events, holidayPolicy)

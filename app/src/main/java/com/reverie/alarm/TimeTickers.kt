@@ -70,12 +70,15 @@ fun rememberMinuteNow(): LocalDateTime = rememberMinuteNowState().value
  * 這裡每 0.25 秒重畫一個看不見的 1 像素點，螢幕就一直有新畫面、不會降頻。
  * 刻意不讓整個畫面每秒重畫 120 次：那樣手機會變熱，熱到一定程度系統會強制降到 60Hz，反而更卡。
  * App 在背景時自動停止；省電模式時不做（交給系統省電）。
+ *
+ * @param covered 這個視窗整個被另一個不透明的視窗蓋住：停掉，改由上面那個視窗自己呼叫
  */
 @Composable
-fun KeepHighRefreshRate() {
+fun KeepHighRefreshRate(covered: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val tick = remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(covered) {
+        if (covered) return@LaunchedEffect
         val power = context.getSystemService(android.os.PowerManager::class.java)
         while (true) {
             delay(HEARTBEAT_MS)

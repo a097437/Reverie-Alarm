@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -1023,6 +1025,17 @@ fun ReverieAlarmApp() {
         }
     }
 
+    // App 的明暗可以和系統不同，狀態列圖示要跟著 App 的底色
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(currentTheme.isDark) {
+        (context as? android.app.Activity)?.window?.let { w ->
+            androidx.core.view.WindowCompat.getInsetsController(w, rootView).run {
+                isAppearanceLightStatusBars = !currentTheme.isDark
+                isAppearanceLightNavigationBars = !currentTheme.isDark
+            }
+        }
+    }
+
     val effectiveAccent = currentTheme.accent
     val effectiveCardBg = currentTheme.calCellBg
 
@@ -1170,6 +1183,16 @@ fun ReverieAlarmApp() {
     // 批次模式的底部選單：只有「是否顯示」改變時才需要重組
     val showBatchBar by remember { derivedStateOf { selectedTab == 0 && batchMode } }
 
+    // 切換年／月／週／日視圖（側邊選單、頂部 ⋮ 選單）；離開月曆時順便結束批次排班
+    val selectView: (CalendarViewMode) -> Unit = { mode ->
+        viewMode = mode
+        selectedTab = 0
+        if (mode != CalendarViewMode.MONTH) {
+            batchMode = false
+            batchSelectedDates.clear()
+        }
+    }
+
     MaterialTheme(colorScheme = colorScheme) {
     CompositionLocalProvider(LocalSurface provides SurfaceInfo(currentTheme.bgCard, !currentTheme.isDark)) {
         TopToastHost(currentTheme)
@@ -1210,10 +1233,7 @@ fun ReverieAlarmApp() {
                         AppToast.show(if (on) tr("💚 已開啟「雙方共同休假日對照」，綠色標記為兩人同休日！") else tr("已關閉雙方共同休假對照"))
                     },
                     onOpenAlarmCheck = { showAlarmCheck = true },
-                    onSelectViewMode = { mode ->
-                        viewMode = mode
-                        selectedTab = 0
-                    },
+                    onSelectViewMode = selectView,
                     onOpenSearch = { showSearchDialog = true },
                     onOpenAccount = { showSharingPage = true },
                     onOpenSharing = { showSharingPage = true },
@@ -1229,7 +1249,10 @@ fun ReverieAlarmApp() {
             // 背景：底色＋（可關閉的）隨機小星星；畫面本身透明，星星從卡片之間透出來
             Box(Modifier.fillMaxSize().background(currentTheme.bgBase)) {
             // 螢幕一直維持 120Hz，不降頻（降頻後動畫開頭會頓一下，見 TimeTickers.kt）
-            KeepHighRefreshRate()
+            // 設定、共享帳號是不透明的全螢幕頁面：底下的主畫面看不到就不要重畫（心跳由那一頁自己做），
+            // 不然同一幀要畫兩個視窗，捲動和滑動會掉幀
+            val covered = showPreferencesDialog || showSharingPage
+            KeepHighRefreshRate(covered)
             if (appPrefs.backgroundStars) {
                 StarfieldBackground(
                     amount = appPrefs.starDensity,
@@ -1237,28 +1260,33 @@ fun ReverieAlarmApp() {
                     accent = currentTheme.accentRaw,
                     isDark = currentTheme.isDark,
                     twinkle = appPrefs.animationsEnabled,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    covered = covered
                 )
             }
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {
                     Column {
-                    WebTopBar(
+                    AppTopBar(
+                        tab = selectedTab,
                         yearMonth = currentYearMonth,
-                        selectedDate = selectedDate,
-                        showBatchButton = selectedTab == 0 && viewingOwnerCode == null,
+                        viewMode = viewMode,
+                        selectedDate = { selectedDate },
+                        // 批次要在月曆上點日期，其他視圖沒有格子可以點
+                        showBatchButton = viewMode == CalendarViewMode.MONTH && viewingOwnerCode == null,
                         batchMode = batchMode,
                         safeguardAlert = guard.attention.isNotEmpty(),
                         theme = currentTheme,
                         showMoreMenu = showMoreMenu,
                         onToggleMoreMenu = { showMoreMenu = it },
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
-                        // 週／日視圖時，頂部箭頭改成上一週／下一週（上一天／下一天）
+                        // 在標題上左右滑：月視圖換月，週／日視圖換週／換日，年視圖換年
                         onPrev = {
                             when {
                                 selectedTab == 0 && viewMode == CalendarViewMode.WEEK -> selectedDate = selectedDate.minusWeeks(1)
                                 selectedTab == 0 && viewMode == CalendarViewMode.DAY -> selectedDate = selectedDate.minusDays(1)
+                                selectedTab == 0 && viewMode == CalendarViewMode.YEAR -> currentYearMonth = currentYearMonth.minusYears(1)
                                 else -> currentYearMonth = currentYearMonth.minusMonths(1)
                             }
                             if (selectedTab == 0 && (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.DAY)) currentYearMonth = YearMonth.from(selectedDate)
@@ -1267,6 +1295,7 @@ fun ReverieAlarmApp() {
                             when {
                                 selectedTab == 0 && viewMode == CalendarViewMode.WEEK -> selectedDate = selectedDate.plusWeeks(1)
                                 selectedTab == 0 && viewMode == CalendarViewMode.DAY -> selectedDate = selectedDate.plusDays(1)
+                                selectedTab == 0 && viewMode == CalendarViewMode.YEAR -> currentYearMonth = currentYearMonth.plusYears(1)
                                 else -> currentYearMonth = currentYearMonth.plusMonths(1)
                             }
                             if (selectedTab == 0 && (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.DAY)) currentYearMonth = YearMonth.from(selectedDate)
@@ -1288,6 +1317,7 @@ fun ReverieAlarmApp() {
                             batchMode = !batchMode
                             if (!batchMode) batchSelectedDates.clear()
                         },
+                        onSelectView = selectView,
                         onSearch = { showSearchDialog = true },
                         onAddShift = { showEditSheet = true },
                         onAddAlarm = { showAddAlarmDialog = true },
@@ -1436,6 +1466,7 @@ fun ReverieAlarmApp() {
                                         viewMode = CalendarViewMode.MONTH
                                     },
                                     weekStartsOnMonday = appPrefs.weekStartsOnMonday,
+                                    onChangeYear = { currentYearMonth = currentYearMonth.plusYears(it) },
                                     onDateChange = { d ->
                                         selectedDate = d
                                         currentYearMonth = YearMonth.from(d)
@@ -1577,6 +1608,14 @@ fun ReverieAlarmApp() {
                         )
                     }
                     }
+
+                    // 內容捲到頂部列底下時淡出，不會像被一刀切掉（各分頁的內容都從 8dp 以下開始，平常看不到這一層）
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(currentTheme.bgBase, currentTheme.bgBase.copy(alpha = 0f))))
+                    )
 
                     if (showBatchBar) {
                         Surface(
@@ -1786,7 +1825,7 @@ fun ReverieAlarmApp() {
         }
 
         MotionHost(showPreferencesDialog) {
-            SettingsSheet(
+            SettingsScreen(
                 prefs = appPrefs,
                 palette = currentTheme,
                 onUpdate = { updated ->
@@ -1803,6 +1842,9 @@ fun ReverieAlarmApp() {
                         EveningGuard.runCheck(context.applicationContext)
                     }
                 },
+                onOpenHolidays = { showHolidaySheet = true },
+                onOpenAlarmCheck = { showAlarmCheck = true },
+                onOpenAbout = { showAboutSheet = true },
                 onDismiss = { showPreferencesDialog = false }
             )
         }
@@ -2018,14 +2060,7 @@ fun CalendarScreen(
     /** Google 日曆的行程（只顯示） */
     google: Map<LocalDate, List<GCalItem>> = emptyMap()
 ) {
-    // 表頭存星期幾本身（不是文字），週末上色不受語言影響
-    val weekHeaders = if (weekStartsOnMonday) {
-        java.time.DayOfWeek.entries.toList()
-    } else {
-        listOf(java.time.DayOfWeek.SUNDAY) + java.time.DayOfWeek.entries.dropLast(1)
-    }
-
-    // ---- 月份分頁器：1:1 跟手、放開依距離／速度吸附或回彈；頂部 < > 也走同一個分頁器（SnapPager.kt） ----
+    // ---- 月份分頁器：1:1 跟手、放開依距離／速度吸附或回彈；頂部標題左右滑也走同一個分頁器（SnapPager.kt） ----
     val monthPager = rememberSnapPager(
         pageCount = MONTH_PAGE_COUNT, page = { pageOfMonth(yearMonth()) }, slideMs = 380, slideWithin = 2
     ) { onMonthChange(monthOfPage(it)) }
@@ -2047,14 +2082,18 @@ fun CalendarScreen(
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val shortTimeFormatter = remember { DateTimeFormatter.ofPattern("HH") }
 
+    // 清單與月曆卡片上緣在視窗裡的位置（一般陣列，捲動時不重組）：決定「編輯」膠囊放格子上方還是下方
+    val listTop = remember { FloatArray(1) }
+    val cardTop = remember { FloatArray(1) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
             // 點到格子、按鈕以外的空白處 → 收起「編輯」膠囊（按鈕會先吃掉點擊，不會誤觸）
             .pointerInput(quickCapsuleDate) {
                 if (quickCapsuleDate != null) detectTapGestures { onDismissQuickCapsule() }
             },
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 所在地區有天氣特報時顯示（收合時一行；點一下展開看每則的燈號、發布時間和概述，完整內容在天氣頁）
@@ -2093,79 +2132,72 @@ fun CalendarScreen(
             }
         }
 
-        item {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = CAL_GRID_PAD.dp)) {
-                weekHeaders.forEach { dow ->
-                    Text(
-                        text = I18n.weekdayNarrow(dow),
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        // 週末標題上色，一眼看出星期六、日
-                        color = when (dow) {
-                            java.time.DayOfWeek.SUNDAY -> ROSE.readable(4.5)
-                            java.time.DayOfWeek.SATURDAY -> Color(0xFF3B82F6).readable(4.5)
-                            else -> theme.textMuted
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-        }
-
-        // 月曆格子：跟手雙月並排拖曳（左右拖曳時帶出上／下個月，放開依距離與速度吸附或回彈）
+        // 月曆卡片：星期列＋日期格子＋本月統計。
+        // 分頁器鋪滿整張卡片（上下內距留給星期列和統計），手指放在卡片哪裡都能左右換月；
+        // 星期列和統計疊在上下兩端，不跟著滑。「編輯」膠囊畫在最上層
         item {
             val pager = monthPagerState
-            HorizontalPager(
-                state = pager,
+            val shape = RoundedCornerShape(26.dp)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 高度隨拖曳在兩個月的列數之間平滑變化（5 列 ↔ 6 列）。
-                    // 拖曳位置每一幀都在變，所以只在「排版階段」讀：滑動時只重新排版，不會整個月曆重組
-                    .layout { measurable, constraints ->
-                        val frac = pager.currentPageOffsetFraction
-                        val from = gridHeightFor(monthRows(monthOfPage(pager.currentPage), weekStartsOnMonday))
-                        val to = gridHeightFor(monthRows(monthOfPage(pager.currentPage + if (frac >= 0f) 1 else -1), weekStartsOnMonday))
-                        val h = (from + (to - from) * kotlin.math.abs(frac)).roundToPx()
-                        val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                    }
-                    .clip(RoundedCornerShape(22.dp))
+                    .onGloballyPositioned { cardTop[0] = it.positionInWindow().y }
+                    .clip(shape)
                     .background(effectiveCardBg)
                     .border(
                         1.dp,
                         if (contrastRatio(effectiveCardBg, theme.bgBase) < 1.25) theme.borderColor.readableOn(effectiveCardBg, 1.5) else Color.Transparent,
-                        RoundedCornerShape(22.dp)
+                        shape
                     )
-                    .padding(vertical = CAL_GRID_PAD.dp),
-                // 左右內距放在分頁器裡面：拖曳時格子一路滑到底板邊緣，不會在內距處被切掉
-                contentPadding = PaddingValues(horizontal = CAL_GRID_PAD.dp),
-                pageSpacing = (CAL_GRID_PAD * 2 + 4).dp,
-                beyondViewportPageCount = 1,
-                flingBehavior = monthPager.fling,
-                verticalAlignment = Alignment.Top,
-                key = { it }
-            ) { page ->
-                MonthGrid(
-                    ym = monthOfPage(page),
-                    weekStartsOnMonday = weekStartsOnMonday,
-                    today = today,
-                    selectedDate = selectedDate,
-                    quickCapsuleDate = quickCapsuleDate,
-                    eventByDate = eventByDate,
-                    google = google,
-                    activeAlarmDates = activeAlarmDates,
-                    batchSelected = batchSet,
-                    partnerOff = partnerOffSet,
-                    holidayPolicy = holidayPolicy,
-                    weather = weather,
-                    fontScale = fontScale,
-                    theme = theme,
-                    effectiveAccent = effectiveAccent,
-                    effectiveCardBg = effectiveCardBg,
-                    onDateClick = onDateClick,
-                    onOpenEditSheet = onOpenEditSheet
-                )
+            ) {
+                CalendarWeekHeader(weekStartsOnMonday, effectiveCardBg, theme, Modifier.align(Alignment.TopCenter))
+                CalendarMonthFooter(yearMonth, events, effectiveCardBg, theme, Modifier.align(Alignment.BottomCenter))
+                // 跟手雙月並排拖曳（左右拖曳時帶出上／下個月，放開依距離與速度吸附或回彈）
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 高度隨拖曳在兩個月的列數之間平滑變化（5 列 ↔ 6 列）。
+                        // 拖曳位置每一幀都在變，所以只在「排版階段」讀：滑動時只重新排版，不會整個月曆重組
+                        .layout { measurable, constraints ->
+                            val frac = pager.currentPageOffsetFraction
+                            val from = calendarCardHeight(monthRows(monthOfPage(pager.currentPage), weekStartsOnMonday))
+                            val to = calendarCardHeight(monthRows(monthOfPage(pager.currentPage + if (frac >= 0f) 1 else -1), weekStartsOnMonday))
+                            val h = (from + (to - from) * kotlin.math.abs(frac)).roundToPx()
+                            val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        },
+                    // 左右內距放在分頁器裡面：拖曳時格子一路滑到卡片邊緣，不會在內距處被切掉
+                    contentPadding = PaddingValues(
+                        start = CAL_GRID_PAD.dp, end = CAL_GRID_PAD.dp,
+                        top = (CAL_HEADER_HEIGHT + CAL_GRID_PAD).dp, bottom = (CAL_FOOTER_HEIGHT + CAL_GRID_PAD).dp
+                    ),
+                    pageSpacing = (CAL_GRID_PAD * 2 + CAL_COL_GAP).dp,
+                    beyondViewportPageCount = 1,
+                    flingBehavior = monthPager.fling,
+                    verticalAlignment = Alignment.Top,
+                    key = { it }
+                ) { page ->
+                    MonthGrid(
+                        ym = monthOfPage(page),
+                        weekStartsOnMonday = weekStartsOnMonday,
+                        today = today,
+                        selectedDate = selectedDate,
+                        eventByDate = eventByDate,
+                        google = google,
+                        activeAlarmDates = activeAlarmDates,
+                        batchSelected = batchSet,
+                        partnerOff = partnerOffSet,
+                        holidayPolicy = holidayPolicy,
+                        weather = weather,
+                        fontScale = fontScale,
+                        theme = theme,
+                        effectiveAccent = effectiveAccent,
+                        effectiveCardBg = effectiveCardBg,
+                        onDateClick = onDateClick
+                    )
+                }
+                EditCapsuleLayer(quickCapsuleDate, weekStartsOnMonday, pager, { cardTop[0] - listTop[0] }, theme, onOpenEditSheet)
             }
         }
 
@@ -2387,13 +2419,6 @@ fun monthRows(ym: YearMonth, weekStartsOnMonday: Boolean): Int {
     val lead = if (weekStartsOnMonday) d - 1 else d % 7
     return (lead + ym.lengthOfMonth() + 6) / 7
 }
-/** 日曆格子高度與列距（dp） */
-const val CAL_CELL_HEIGHT = 62
-const val CAL_ROW_GAP = 4
-/** 月曆網格底板的內距（dp） */
-const val CAL_GRID_PAD = 6
-fun gridHeightFor(rows: Int): androidx.compose.ui.unit.Dp =
-    (rows * CAL_CELL_HEIGHT + (rows - 1) * CAL_ROW_GAP + CAL_GRID_PAD * 2).dp
 
 // ============================================================================
 // 8. 共用小工具：讀取檔案名稱

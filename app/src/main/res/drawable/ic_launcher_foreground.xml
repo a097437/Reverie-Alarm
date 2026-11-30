@@ -1,22 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App 圖示前景：白色錶框＋琥珀色指針（同網頁版圖示），置中於自適應圖示安全區 -->
+<!-- App 圖示前景：弦月錶框＋琥珀色指針＋四芒星，都在自適應圖示安全區（直徑 66dp）內 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 錶框 -->
+    <!-- 弦月錶框 -->
     <path
-        android:pathData="M54,32.5a21.5,21.5 0,1 1,0 43a21.5,21.5 0,1 1,0 -43z"
-        android:strokeWidth="4.2"
-        android:strokeColor="#FFF8FAFC"
-        android:fillColor="#00000000" />
-    <!-- 指針 -->
+        android:fillColor="#FFF8FAFC"
+        android:pathData="M46.75,26.95A28,28 0,1 1,26.95 46.75A1.8,1.8 0,0 1,30.48 47.46A19.9,19.9 0,1 0,47.46 30.48A1.8,1.8 0,0 1,46.75 26.95Z" />
+    <!-- 指針（4:00） -->
     <path
-        android:pathData="M54,40.5L54,54L63,54"
-        android:strokeWidth="4"
-        android:strokeColor="#FFFBBF24"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:fillColor="#FFFBBF24"
+        android:pathData="M47.88,50.18L47.88,37.68A2.3,2.3 0,0 1,52.48 37.68L52.48,48.85L58.26,52.19A2.3,2.3 0,0 1,55.96 56.18L49.03,52.18A2.3,2.3 0,0 1,47.88 50.18Z" />
+    <!-- 四芒星（85%） -->
+    <path
+        android:fillAlpha="0.85"
+        android:fillColor="#FFFBBF24"
+        android:pathData="M34.17,29.17A6.25,6.25 0,0 0,38.07 34.17A6.25,6.25 0,0 0,34.17 39.17A6.25,6.25 0,0 0,30.27 34.17A6.25,6.25 0,0 0,34.17 29.17Z" />
 </vector>

@@ -9,7 +9,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.sin
@@ -128,7 +131,9 @@ fun StarfieldBackground(
     accent: Color,
     isDark: Boolean,
     twinkle: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 整個被不透明的全螢幕頁面蓋住：先停著，看得到時從原本的亮度接著閃 */
+    covered: Boolean = false
 ) {
     val stars = remember(amount, seed) { makeStars(starCountOf(amount), 20261124 + seed) }
     // 一般星星（星點、有光暈的）依序分到各組；四角閃光星另外畫，因為它們閃的時候也會縮放
@@ -140,6 +145,7 @@ fun StarfieldBackground(
     // 累積的閃爍時間（秒）：只在閃的時候往前走，暫停（省電模式、App 在背景）後再開始不會突然跳一下
     var t by remember { mutableFloatStateOf(0f) }
     val context = LocalContext.current
+    val isCovered by rememberUpdatedState(covered)
     LaunchedEffect(twinkle) {
         if (!twinkle) return@LaunchedEffect
         val power = context.getSystemService(PowerManager::class.java)
@@ -149,8 +155,11 @@ fun StarfieldBackground(
                 delay(2_000L)
                 continue
             }
+            // 看不到還一直重畫，會和上面那一頁搶同一幀的時間
+            snapshotFlow { isCovered }.first { !it }
             var last = withFrameMillis { it }
-            repeat(40) {
+            var ticks = 0
+            while (ticks++ < 40 && !isCovered) {
                 delay(TWINKLE_TICK_MS)
                 // App 不在畫面上時 withFrameMillis 會自動暫停
                 withFrameMillis { now ->

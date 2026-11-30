@@ -250,91 +250,6 @@ fun WebTextField(value: String, placeholder: String, theme: ThemePalette, modifi
 
 private fun formatHm(t: LocalTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
 
-// ---------------------------------------------------------------------------
-// 頂部的年月切換：‹ 2026年 11月 ▾ [今] ›
-//  - 在這一區左右滑：往左滑下一期、往右滑上一期（標題會跟著手指移動）
-//  - 點年月：彈出年月選擇；點「今」：回到今天
-// ---------------------------------------------------------------------------
-@Composable
-private fun MonthSwitcher(
-    yearMonth: YearMonth,
-    theme: ThemePalette,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onToday: () -> Unit,
-    onOpenPicker: () -> Unit
-) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val threshold = with(density) { 36.dp.toPx() }
-    var drag by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val prev by androidx.compose.runtime.rememberUpdatedState(onPrev)
-    val next by androidx.compose.runtime.rememberUpdatedState(onNext)
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .draggable(
-                orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
-                state = androidx.compose.foundation.gestures.rememberDraggableState { d -> drag += d },
-                onDragStopped = { velocity ->
-                    when {
-                        drag < -threshold || velocity < -900f -> next()
-                        drag > threshold || velocity > 900f -> prev()
-                    }
-                    androidx.compose.animation.core.animate(drag, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = 500f)) { v, _ -> drag = v }
-                }
-            ),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            Tabler.ChevronLeft, contentDescription = tr("上一期"), tint = theme.textMain.copy(alpha = 0.75f),
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).clickable { onPrev() }.padding(4.dp)
-        )
-        Row(
-            modifier = Modifier
-                .graphicsLayer {
-                    // 繪製階段才讀 drag：拖曳時不重組
-                    translationX = drag * 0.45f
-                    alpha = 1f - (kotlin.math.abs(drag) / (threshold * 5f)).coerceAtMost(0.45f)
-                }
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpenPicker() }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            androidx.compose.animation.AnimatedContent(
-                targetState = yearMonth,
-                transitionSpec = {
-                    val forward = targetState > initialState
-                    val enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260, easing = Motion.EnterEasing)) { w -> if (forward) w / 2 else -w / 2 } +
-                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
-                    val exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { w -> if (forward) -w / 2 else w / 2 } +
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
-                    (enter togetherWith exit).using(androidx.compose.animation.SizeTransform(clip = false))
-                },
-                label = "yearMonth"
-            ) { ym ->
-                Text(tr("{0}年 {1}月", ym.year, ym.monthValue), fontSize = 18.sp, fontWeight = FontWeight.Black, color = theme.textMain, maxLines = 1)
-            }
-            Icon(
-                Tabler.ChevronDown, contentDescription = tr("選擇年月"), tint = theme.textMuted,
-                modifier = Modifier.padding(start = 2.dp).size(14.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(theme.accent.copy(alpha = 0.18f))
-                .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
-                .clickable { onToday() }
-                .padding(horizontal = 7.dp, vertical = 1.dp)
-        ) { Text(tr("今"), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = theme.accentText) }
-        Icon(
-            Tabler.ChevronRight, contentDescription = tr("下一期"), tint = theme.textMain.copy(alpha = 0.75f),
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).clickable { onNext() }.padding(4.dp)
-        )
-    }
-}
-
 /** 年月選擇：上面切換年份（也可以在月份格子上左右滑），點一個月份就跳過去 */
 @Composable
 fun MonthPickerDialog(
@@ -445,137 +360,6 @@ fun MonthPickerDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 WebButton(tr("回到今天"), theme, modifier = Modifier.weight(1f), filled = false, fontSize = 14.sp, radius = 50.dp, vertical = 13.dp, onClick = onToday)
                 WebButton(tr("取消"), theme, modifier = Modifier.weight(1f), filled = false, fontSize = 14.sp, radius = 50.dp, vertical = 13.dp, onClick = onDismiss)
-            }
-        }
-    )
-}
-
-// ---------------------------------------------------------------------------
-// 頂部列：☰  ‹ 2026年 11月 [今] ›          [⚡]  [⋮]
-// ---------------------------------------------------------------------------
-@Composable
-fun WebTopBar(
-    yearMonth: YearMonth,
-    selectedDate: LocalDate,
-    showBatchButton: Boolean,
-    batchMode: Boolean,
-    safeguardAlert: Boolean,
-    theme: ThemePalette,
-    showMoreMenu: Boolean,
-    onToggleMoreMenu: (Boolean) -> Unit,
-    onOpenDrawer: () -> Unit,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onToday: () -> Unit,
-    onPickMonth: (YearMonth) -> Unit,
-    onToggleBatch: () -> Unit,
-    onSearch: () -> Unit,
-    onAddShift: () -> Unit,
-    onAddAlarm: () -> Unit,
-    /** 複製上個月的班表、分享班表圖片（看別人的班表時是 null，不顯示） */
-    onCopyMonth: (() -> Unit)? = null,
-    onShareImage: (() -> Unit)? = null
-) {
-    var showMonthPicker by remember { mutableStateOf(false) }
-    MotionHost(showMonthPicker) {
-        MonthPickerDialog(
-            current = yearMonth, theme = theme,
-            onDismiss = { showMonthPicker = false },
-            onToday = { showMonthPicker = false; onToday() },
-            onPick = { showMonthPicker = false; onPickMonth(it) }
-        )
-    }
-    // 透明：背後是 App 底色（和背景星星），星星也會延伸到最上方
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(theme.bgElevated)
-                        .border(1.dp, theme.borderColor, RoundedCornerShape(16.dp))
-                        .clickable { onOpenDrawer() },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Tabler.Menu2, contentDescription = tr("開啟左側收納選單"), tint = theme.textMain, modifier = Modifier.size(22.dp)) }
-                if (safeguardAlert) {
-                    Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(CircleShape).background(AMBER))
-                }
-            }
-            Spacer(Modifier.width(6.dp))
-            MonthSwitcher(yearMonth, theme, onPrev, onNext, onToday) { showMonthPicker = true }
-            Spacer(Modifier.weight(1f))
-            if (showBatchButton) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (batchMode) AMBER.copy(alpha = 0.25f) else theme.bgElevated)
-                        .border(1.dp, if (batchMode) AMBER else theme.borderColor, RoundedCornerShape(16.dp))
-                        .clickable { onToggleBatch() },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Tabler.Bolt, contentDescription = tr("批次一鍵排班"), tint = AMBER.readable(), modifier = Modifier.size(22.dp)) }
-                Spacer(Modifier.width(8.dp))
-            }
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(theme.accent)
-                        .clickable { onToggleMoreMenu(true) },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Tabler.DotsVertical, contentDescription = tr("開啟更多操作選單"), tint = Color.White, modifier = Modifier.size(22.dp)) }
-                MotionDropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { onToggleMoreMenu(false) },
-                    palette = theme
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("快速建立與檢索"), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = theme.textMuted, modifier = Modifier.weight(1f))
-                        Text(
-                            "%02d-%02d".format(selectedDate.monthValue, selectedDate.dayOfMonth),
-                            fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = theme.accent
-                        )
-                    }
-                    MenuEntry(Tabler.Search, Color(0xFF38BDF8), tr("搜尋日程與鬧鐘"), tr("關鍵字篩選班別、備註與提醒"), theme) { onToggleMoreMenu(false); onSearch() }
-                    HorizontalDivider(color = theme.borderColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    MenuEntry(Tabler.Plus, theme.accent, tr("新增排班／日程"), tr("套用班別模板、備註與附件"), theme, solid = true) { onToggleMoreMenu(false); onAddShift() }
-                    MenuEntry(Tabler.Alarm, theme.accent, tr("新增日期鬧鐘"), tr("指定日曆日期精準強效提醒"), theme) { onToggleMoreMenu(false); onAddAlarm() }
-                    if (onCopyMonth != null || onShareImage != null) HorizontalDivider(color = theme.borderColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    onCopyMonth?.let { MenuEntry(Tabler.Copy, AMBER, tr("複製上個月的班表"), tr("先預覽再套用，可以復原"), theme) { onToggleMoreMenu(false); it() } }
-                    onShareImage?.let { MenuEntry(Tabler.Photo, EMERALD, tr("分享班表圖片"), tr("整月存成一張圖傳給家人"), theme) { onToggleMoreMenu(false); it() } }
-                }
-            }
-        }
-        HorizontalDivider(color = theme.borderColor.copy(alpha = 0.7f))
-    }
-}
-
-@Composable
-private fun MenuEntry(icon: ImageVector, color: Color, title: String, sub: String, theme: ThemePalette, solid: Boolean = false, onClick: () -> Unit) {
-    DropdownMenuItem(
-        onClick = onClick,
-        leadingIcon = {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (solid) color else color.copy(alpha = 0.15f))
-                    .border(1.dp, if (solid) Color.Transparent else color.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) { Icon(icon, contentDescription = null, tint = if (solid) Color.White else color, modifier = Modifier.size(21.dp)) }
-        },
-        text = {
-            Column(Modifier.padding(vertical = 6.dp)) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Black, color = theme.textMain)
-                Text(sub, fontSize = 12.sp, color = theme.textMuted, maxLines = 1)
             }
         }
     )
@@ -1248,10 +1032,15 @@ fun WebTemplatesScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("班別模板"), fontSize = 17.sp, fontWeight = FontWeight.Black, color = theme.textMain, modifier = Modifier.weight(1f))
-                    if (!adding) WebButton(tr("+ 新增班別"), theme, radius = 16.dp, vertical = 10.dp) { adding = true }
+                    Text(
+                        tr("點時間或分鐘數就能修改，會立即儲存；之後排的班會照新設定響鈴"),
+                        fontSize = 12.sp, color = theme.textMuted, lineHeight = 17.sp, modifier = Modifier.weight(1f)
+                    )
+                    if (!adding) {
+                        Spacer(Modifier.width(12.dp))
+                        WebButton(tr("+ 新增班別"), theme, radius = 16.dp, vertical = 10.dp) { adding = true }
+                    }
                 }
-                Text(tr("點時間或分鐘數就能修改，會立即儲存；之後排的班會照新設定響鈴"), fontSize = 11.sp, color = theme.textMuted, lineHeight = 16.sp)
             }
         }
         if (adding) {
@@ -1939,96 +1728,11 @@ fun PublicSchedulePreview(title: String, rows: List<PartnerShift>, theme: ThemeP
     )
 }
 
-// ---------------------------------------------------------------------------
-// 選取日曆格子時浮出的「編輯」膠囊
-//   - 預設在格子正上方置中，間距 8dp，不遮住日期與班別
-//   - 第一排（上方是星期列）或上方空間不足時，改到格子正下方
-//   - 左右永遠留 8dp，不會超出螢幕
-// ---------------------------------------------------------------------------
-private class CapsulePositionProvider(
-    private val preferBelow: Boolean,
-    private val gapPx: Int,
-    private val edgePx: Int,
-    private val topLimitPx: Int
-) : androidx.compose.ui.window.PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: androidx.compose.ui.unit.IntRect,
-        windowSize: androidx.compose.ui.unit.IntSize,
-        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-        popupContentSize: androidx.compose.ui.unit.IntSize
-    ): androidx.compose.ui.unit.IntOffset {
-        val w = popupContentSize.width
-        val h = popupContentSize.height
-        val centerX = anchorBounds.left + anchorBounds.width / 2 - w / 2
-        val x = centerX.coerceIn(edgePx, (windowSize.width - w - edgePx).coerceAtLeast(edgePx))
-        val aboveY = anchorBounds.top - gapPx - h
-        val belowY = anchorBounds.bottom + gapPx
-        val fitsAbove = aboveY >= topLimitPx
-        val fitsBelow = belowY + h <= windowSize.height - edgePx
-        val y = when {
-            preferBelow && fitsBelow -> belowY
-            fitsAbove -> aboveY
-            fitsBelow -> belowY
-            else -> aboveY.coerceAtLeast(edgePx)
-        }
-        return androidx.compose.ui.unit.IntOffset(x, y)
-    }
-}
-
-@Composable
-fun EditCapsulePopup(isFirstRow: Boolean, theme: ThemePalette, onEdit: () -> Unit) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val provider = remember(isFirstRow, density) {
-        with(density) {
-            CapsulePositionProvider(
-                preferBelow = isFirstRow,
-                gapPx = 8.dp.roundToPx(),
-                edgePx = 8.dp.roundToPx(),
-                // 上方至少要留過狀態列與頂部導覽列（約 72dp），否則改放下方
-                topLimitPx = 72.dp.roundToPx()
-            )
-        }
-    }
-    // 進場：由下往上浮出放大；退場：向下微縮並淡出（MotionHost 控制）
-    val appear by overlayProgress(enterMs = 260, exitMs = 200)
-    val closing = overlayClosing()
-    androidx.compose.ui.window.Popup(
-        popupPositionProvider = provider,
-        properties = androidx.compose.ui.window.PopupProperties(focusable = false, clippingEnabled = false)
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(4.dp) // 給陰影留空間
-                .graphicsLayer {
-                    alpha = appear
-                    val sc = 0.6f + 0.4f * appear
-                    scaleX = sc; scaleY = sc
-                    translationY = (1f - appear) * 18.dp.toPx()
-                }
-                .shadow(
-                    elevation = 10.dp,
-                    shape = RoundedCornerShape(50),
-                    ambientColor = Color.Black.copy(alpha = if (theme.isDark) 0.6f else 0.25f),
-                    spotColor = Color.Black.copy(alpha = if (theme.isDark) 0.7f else 0.35f)
-                )
-                .clip(RoundedCornerShape(50))
-                .background(theme.accent)
-                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
-                .clickable(enabled = !closing) { onEdit() }
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Tabler.Pencil, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(tr("編輯"), fontSize = 14.sp, fontWeight = FontWeight.Black, color = Color.White)
-        }
-    }
-}
-
-
 /** 從側邊欄打開的全螢幕子頁面：頂部返回鍵＋標題，內容可捲動 */
 @Composable
 fun SubPageScaffold(title: String, theme: ThemePalette, onBack: () -> Unit, content: @Composable () -> Unit) {
+    DialogSystemBars(theme.isDark)
+    KeepHighRefreshRate()
     Column(
         Modifier
             .fillMaxSize()

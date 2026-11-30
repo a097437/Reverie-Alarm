@@ -177,6 +177,20 @@ private fun PlainDialogWindow() {
     }
 }
 
+/** 全螢幕子頁（獨立視窗）：狀態列與導覽列的圖示跟著底色換深淺 */
+@Composable
+fun DialogSystemBars(isDark: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let { w ->
+            androidx.core.view.WindowCompat.getInsetsController(w, view).run {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
+        }
+    }
+}
+
 private val noRipple = MutableInteractionSource()
 
 /**
